@@ -1,0 +1,10 @@
+{
+  "description": "This user-friendly web application offers seamless navigation and interactive features, enhancing user engagement and productivity for all users.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
