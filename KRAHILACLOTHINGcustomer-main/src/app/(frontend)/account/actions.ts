@@ -14,6 +14,59 @@ function value(formData: FormData, name: string) {
   return typeof field === 'string' ? field.trim() : ''
 }
 
+function errorText(error: unknown) {
+  if (error instanceof Error) return error.message
+  return typeof error === 'string' ? error : ''
+}
+
+function isNetworkError(message: string) {
+  return /fetch failed|network|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|timed out/i.test(message)
+}
+
+function signupErrorMessage(error: unknown) {
+  const message = errorText(error)
+  console.error('[signup] failed:', message || error)
+
+  if (/already registered|already exists/i.test(message)) {
+    return 'An account with this email already exists. Try signing in instead.'
+  }
+  if (/password/i.test(message)) {
+    return 'That password was not accepted. Try a longer, less common password.'
+  }
+  if (/rate limit|too many/i.test(message)) {
+    return 'Too many attempts. Please wait a few minutes and try again.'
+  }
+  if (/signups? (are )?(not allowed|disabled)/i.test(message)) {
+    return 'Sign-ups are currently disabled.'
+  }
+  if (isNetworkError(message)) {
+    return 'We could not reach the account service. Check your connection and try again.'
+  }
+  if (/api key|apikey|jwt|invalid.*key/i.test(message)) {
+    return 'Account service is not configured correctly. Please contact the store.'
+  }
+  return 'We could not create your account right now. Please try again.'
+}
+
+function loginErrorMessage(error: unknown) {
+  const message = errorText(error)
+  console.error('[login] failed:', message || error)
+
+  if (/not confirmed/i.test(message)) {
+    return 'Please confirm your email address first. Check your inbox for the link.'
+  }
+  if (/rate limit|too many/i.test(message)) {
+    return 'Too many attempts. Please wait a few minutes and try again.'
+  }
+  if (isNetworkError(message)) {
+    return 'We could not reach the account service. Check your connection and try again.'
+  }
+  if (/api key|apikey|jwt|invalid.*key/i.test(message)) {
+    return 'Account service is not configured correctly. Please contact the store.'
+  }
+  return 'The email address or password is incorrect.'
+}
+
 export async function createAccountAction(
   _state: AuthActionState,
   formData: FormData,
@@ -31,8 +84,8 @@ export async function createAccountAction(
   try {
     await appAuth.createAccount({ email, fullName, password })
     return { success: true }
-  } catch {
-    return { error: 'An account with this email may already exist. Try signing in instead.' }
+  } catch (error) {
+    return { error: signupErrorMessage(error) }
   }
 }
 
@@ -50,8 +103,8 @@ export async function loginAction(
   try {
     await appAuth.login({ email, password })
     return { success: true }
-  } catch {
-    return { error: 'The email address or password is incorrect.' }
+  } catch (error) {
+    return { error: loginErrorMessage(error) }
   }
 }
 
