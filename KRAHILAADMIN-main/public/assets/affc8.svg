@@ -1,0 +1,29 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="789.152" height="201" viewBox="0 0 789.152 201" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="line-plot-frame">
+<path id="Line" d="M0.606498 0.5H780.606" stroke="#F0F0EE"/>
+<path id="Line_2" d="M0.606498 50.5H780.606" stroke="#F0F0EE"/>
+<path id="Line_3" d="M0.606498 100.5H780.606" stroke="#F0F0EE"/>
+<path id="Line_4" d="M0.606498 150.5H780.606" stroke="#F0F0EE"/>
+<path id="Line_5" d="M0.606498 200.5H780.606" stroke="#F0F0EE"/>
+<g id="outerwear-line">
+<path id="Line_6" d="M0.303249 159.787L77.9134 140.379" stroke-width="2.5" stroke="#005F3E"/>
+<path id="Line_7" d="M79.0873 139.846L152.933 170.616" stroke-width="2.5" stroke="#005F3E"/>
+<path id="Line_8" d="M150.826 170.024L221.104 113.801" stroke-width="2.5" stroke="#005F3E"/>
+<path id="Line_9" d="M221.878 113.78L304.853 132.221" stroke-width="2.5" stroke="#005F3E"/>
+<path id="Line_10" d="M303.723 132.116L374.433 61.4054" stroke-width="2.5" stroke="#005F3E"/>
+<path id="Line_11" d="M376.166 60.882L456.661 101.138" stroke-width="2.5" stroke="#005F3E"/>
+<path id="Line_12" d="M454.606 101.25L514.607 21.2501" stroke-width="2.5" stroke="#005F3E"/>
+<path id="Line_13" d="M515.91 20.7873L632.325 49.8993" stroke-width="2.5" stroke="#005F3E"/>
+<path id="Line_14" d="M631.361 49.7743L778.448 20.3567" stroke-width="2.5" stroke="#005F3E"/>
+</g>
+<g id="denim-line">
+<path id="Line_15" d="M0.410381 180.019L98.4684 160.408" stroke-width="2" stroke="#3C3B6E"/>
+<path id="Line_16" d="M98.7709 160.014L217.139 179.737" stroke-width="2" stroke="#3C3B6E"/>
+<path id="Line_17" d="M216.159 180.106L296.654 139.849" stroke-width="2" stroke="#3C3B6E"/>
+<path id="Line_18" d="M296.849 140.03L403.563 166.716" stroke-width="2" stroke="#3C3B6E"/>
+<path id="Line_19" d="M403.006 167.2L483.006 107.2" stroke-width="2" stroke="#3C3B6E"/>
+<path id="Line_20" d="M483.377 107.027L609.922 77.2526" stroke-width="2" stroke="#3C3B6E"/>
+<path id="Line_21" d="M609.689 77.0034L789.069 91.9402" stroke-width="2" stroke="#3C3B6E"/>
+</g>
+</g>
+</svg>

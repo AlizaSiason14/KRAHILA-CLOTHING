@@ -1,0 +1,10 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="100.936" height="29.8767" viewBox="0 0 100.936 29.8767" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="sparkline">
+<path id="spark-segment-0" d="M0.46793 28.993L17.2595 20.1023" stroke-width="2" stroke="#005F3E"/>
+<path id="spark-segment-1" d="M18.287 19.9404L34.2042 25.9106" stroke-width="2" stroke="#005F3E"/>
+<path id="spark-segment-2" d="M33.2505 26.1485L50.0003 10.3863" stroke-width="2" stroke="#005F3E"/>
+<path id="spark-segment-3" d="M51.3166 9.95205L67.9608 16.8055" stroke-width="2" stroke="#005F3E"/>
+<path id="spark-segment-4" d="M67.4058 17.0288L83.5169 6.9575" stroke-width="2" stroke="#005F3E"/>
+<path id="spark-segment-5" d="M83.603 6.93374L100.577 0.942991" stroke-width="2" stroke="#005F3E"/>
+</g>
+</svg>
