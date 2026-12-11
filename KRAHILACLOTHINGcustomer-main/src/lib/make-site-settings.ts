@@ -1,4 +1,6 @@
-import rawSiteSettings from '../../.figma/make/site.json'
+// Site settings default to empty. (Previously imported from .figma/make/site.json,
+// which is not committed and broke builds outside Figma Make.)
+const rawSiteSettings = {}
 
 export type MakeSiteSettings = {
   title?: string
