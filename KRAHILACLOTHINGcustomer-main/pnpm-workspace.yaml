@@ -16,3 +16,6 @@ supportedArchitectures:
 # stops matching once monaco-editor moves off 0.55.1: then drop it if the new release pins dompurify >=3.5.0, or re-point it.
 overrides:
   'monaco-editor@0.55.1>dompurify': 3.5.0
+
+allowBuilds:
+  esbuild: true
