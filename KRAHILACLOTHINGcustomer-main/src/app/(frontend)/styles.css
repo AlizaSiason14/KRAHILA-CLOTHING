@@ -506,3 +506,17 @@ legend button { float:right; border:0; background:none; color:var(--green); font
   .bars { gap:8px; }
   .welcome,.admin-tools { align-items:flex-start; gap:16px; flex-direction:column; }
 }
+
+/* Back button */
+.back-bar { padding:18px clamp(24px,6.67vw,96px) 0; }
+.back-button { border:1px solid var(--line); background:white; color:var(--ink); border-radius:999px; padding:8px 16px; font:600 12px 'Inter:Semi Bold'; }
+.back-button:hover { background:var(--soft); }
+
+/* Colour filter + mobile filters toggle */
+.swatches button.selected { outline:2px solid var(--green); outline-offset:2px; }
+.filter-toggle { display:none; border:1px solid var(--line); background:white; color:var(--ink); border-radius:8px; padding:8px 14px; font-size:12px; font-weight:600; }
+@media (max-width:780px) {
+  .filter-toggle { display:inline-flex; }
+  .filters.open { display:flex; }
+  .back-bar { padding:14px 20px 0; }
+}
