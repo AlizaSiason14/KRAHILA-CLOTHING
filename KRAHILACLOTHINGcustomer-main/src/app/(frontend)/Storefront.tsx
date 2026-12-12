@@ -80,6 +80,15 @@ const productColorImages: Record<number, Record<string, string>> = {
   8: { Sage: '/assets/baby-set-sage.jpg', Oat: '/assets/baby-set-oat.jpg', Rose: '/assets/baby-set-rose.jpg' },
 }
 
+const colorFilters = [
+  { name: 'Black', hex: '#151816', match: ['Black', 'Charcoal', 'Washed black'] },
+  { name: 'Ivory', hex: '#f2efe7', match: ['Ivory', 'Cream', 'Chalk', 'Pearl', 'Oat', 'Ecru'] },
+  { name: 'Green', hex: '#66705a', match: ['Sage'] },
+  { name: 'Navy', hex: '#27344a', match: ['Navy', 'Indigo', 'Sky'] },
+  { name: 'Tan', hex: '#a58a70', match: ['Sand', 'Stone', 'Chestnut', 'Espresso'] },
+  { name: 'Burgundy', hex: '#7a3131', match: ['Burgundy', 'Rose'] },
+]
+
 const money = (value: number) => `₱${value.toLocaleString('en-PH')}`
 
 const sampleOrders: CustomerOrder[] = [
@@ -99,6 +108,7 @@ function readStored<T>(key: string, fallback: T): T {
 
 export default function App() {
   const [page, setPage] = useState<Page>('home')
+  const [depth, setDepth] = useState(0)
   const [cart, setCart] = useState<Record<number, number>>(() => readStored('krahila-cart', { 1: 1, 3: 1 }))
   const [wishlist, setWishlist] = useState<number[]>(() => readStored('krahila-wishlist', [1, 2, 3, 4]))
   const [orders, setOrders] = useState<CustomerOrder[]>(() => readStored('krahila-orders', sampleOrders))
@@ -110,18 +120,44 @@ export default function App() {
     setToast(message)
     window.setTimeout(() => setToast(''), 2600)
   }
-  const navigate = (next: Page) => {
-    setPage(next)
+  const navigate = (next: Page, productId?: number) => {
     setSearchOpen(false)
     window.scrollTo({ top: 0, behavior: 'smooth' })
+    if (next === page && (next !== 'product' || productId === undefined || productId === selected.id)) return
+    window.history.pushState({ krahila: true, page: next, productId: productId ?? selected.id, depth: depth + 1 }, '')
+    setDepth(depth + 1)
+    setPage(next)
   }
+  const goBack = () => {
+    if (depth > 0) window.history.back()
+    else navigate('home')
+  }
+  useEffect(() => {
+    window.history.replaceState({ krahila: true, page: 'home', depth: 0 }, '')
+    const onPop = (event: PopStateEvent) => {
+      const state = event.state as { krahila?: boolean; page?: Page; productId?: number; depth?: number } | null
+      if (state?.krahila && state.page) {
+        const found = state.productId ? products.find((item) => item.id === state.productId) : undefined
+        if (found) setSelected(found)
+        setPage(state.page)
+        setDepth(state.depth ?? 0)
+      } else {
+        setPage('home')
+        setDepth(0)
+      }
+      setSearchOpen(false)
+      window.scrollTo({ top: 0 })
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
   const addToCart = (product: Product, quantity = 1) => {
     setCart((current) => ({ ...current, [product.id]: (current[product.id] || 0) + quantity }))
     notify(`${product.name} added to your bag`)
   }
   const openProduct = (product: Product) => {
     setSelected(product)
-    navigate('product')
+    navigate('product', product.id)
   }
   const cartCount = Object.values(cart).reduce((total, quantity) => total + quantity, 0)
   useEffect(() => window.localStorage.setItem('krahila-cart', JSON.stringify(cart)), [cart])
@@ -136,6 +172,7 @@ export default function App() {
         <>
           <Header page={page} cartCount={cartCount} wishlistCount={wishlist.length} navigate={navigate} openSearch={() => setSearchOpen(true)} />
           <main>
+            {page !== 'home' && <div className="back-bar"><button className="back-button" onClick={goBack}>← Back</button></div>}
             {page === 'home' && <Home navigate={navigate} openProduct={openProduct} notify={notify} />}
             {page === 'shop' && <Shop openProduct={openProduct} addToCart={addToCart} />}
             {page === 'product' && (
@@ -316,12 +353,16 @@ function Shop({ openProduct, addToCart }: { openProduct: (product: Product) => v
   const [sort, setSort] = useState('Featured')
   const [minPrice, setMinPrice] = useState(lowestPrice)
   const [maxPrice, setMaxPrice] = useState(highestPrice)
+  const [selectedColors, setSelectedColors] = useState<string[]>([])
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const toggleColor = (name: string) => setSelectedColors((current) => current.includes(name) ? current.filter((item) => item !== name) : [...current, name])
   const clearFilters = () => {
     setQuery('')
     setAudience('All')
     setCategory('All')
     setMinPrice(lowestPrice)
     setMaxPrice(highestPrice)
+    setSelectedColors([])
   }
   const filtered = useMemo(() => {
     let result = products.filter((product) =>
@@ -331,17 +372,18 @@ function Shop({ openProduct, addToCart }: { openProduct: (product: Product) => v
       && product.name.toLowerCase().includes(query.toLowerCase())
       && product.price >= minPrice
       && product.price <= maxPrice
+      && (selectedColors.length === 0 || product.colors.split(' · ').some((colorName) => colorFilters.some((family) => selectedColors.includes(family.name) && family.match.includes(colorName))))
     )
     if (sort === 'Price: Low to high') result = [...result].sort((a, b) => a.price - b.price)
     if (sort === 'Price: High to low') result = [...result].sort((a, b) => b.price - a.price)
     return result
-  }, [query, audience, category, sort, minPrice, maxPrice])
+  }, [query, audience, category, sort, minPrice, maxPrice, selectedColors])
   return <>
     <section className="page-intro"><span>Home / Shop / All products</span><b className="eyebrow">The full wardrobe</b><h1>Pieces that move the way you do.</h1><p>Thoughtful proportions, versatile layers, and lasting materials—made to mix, repeat, and make your own.</p></section>
     <section className="catalog section">
-      <div className="catalog-toolbar"><label className="search-field"><span>⌕</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search products, categories, or materials" /></label><span>{filtered.length} pieces</span><select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort products"><option>Featured</option><option>Price: Low to high</option><option>Price: High to low</option></select></div>
+      <div className="catalog-toolbar"><label className="search-field"><span>⌕</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search products, categories, or materials" /></label><span>{filtered.length} pieces</span><button className="filter-toggle" onClick={() => setFiltersOpen((open) => !open)}>{filtersOpen ? 'Hide filters' : 'Filters'}</button><select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort products"><option>Featured</option><option>Price: Low to high</option><option>Price: High to low</option></select></div>
       <div className="catalog-layout">
-        <aside className="filters"><div><b>Filters</b><button onClick={clearFilters}>Clear all</button></div><h3>Category</h3>{['All', 'Female', 'Male', 'Teenager', 'Baby'].map((item) => <label key={item}><input type="radio" name="audience" checked={audience === item} onChange={() => setAudience(item)} /> {item}</label>)}<h3>Product type</h3>{['All', 'Tops', 'Outerwear', 'Dresses', 'Onesies', 'Sets'].map((item) => <label key={item}><input type="radio" name="category" checked={category === item} onChange={() => setCategory(item)} /> {item}</label>)}<div className="price-filter"><h3>Price range</h3><div className="price-values"><span>{money(minPrice)}</span><span>{money(maxPrice)}</span></div><label><span>Minimum price</span><input type="range" min={lowestPrice} max={highestPrice} step="100" value={minPrice} onChange={(e) => setMinPrice(Math.min(Number(e.target.value), maxPrice))} /></label><label><span>Maximum price</span><input type="range" min={lowestPrice} max={highestPrice} step="100" value={maxPrice} onChange={(e) => setMaxPrice(Math.max(Number(e.target.value), minPrice))} /></label></div><h3>Color</h3><div className="swatches">{['#151816', '#f2efe7', '#66705a', '#27344a', '#a58a70', '#7a3131'].map((color) => <button key={color} aria-label={`Filter by ${color}`} style={{ background: color }} onClick={() => setQuery('')} />)}</div></aside>
+        <aside className={`filters${filtersOpen ? ' open' : ''}`}><div><b>Filters</b><button onClick={clearFilters}>Clear all</button></div><h3>Category</h3>{['All', 'Female', 'Male', 'Teenager', 'Baby'].map((item) => <label key={item}><input type="radio" name="audience" checked={audience === item} onChange={() => setAudience(item)} /> {item}</label>)}<h3>Product type</h3>{['All', 'Tops', 'Outerwear', 'Dresses', 'Onesies', 'Sets'].map((item) => <label key={item}><input type="radio" name="category" checked={category === item} onChange={() => setCategory(item)} /> {item}</label>)}<div className="price-filter"><h3>Price range</h3><div className="price-values"><span>{money(minPrice)}</span><span>{money(maxPrice)}</span></div><label><span>Minimum price</span><input type="range" min={lowestPrice} max={highestPrice} step="100" value={minPrice} onChange={(e) => setMinPrice(Math.min(Number(e.target.value), maxPrice))} /></label><label><span>Maximum price</span><input type="range" min={lowestPrice} max={highestPrice} step="100" value={maxPrice} onChange={(e) => setMaxPrice(Math.max(Number(e.target.value), minPrice))} /></label></div><h3>Color</h3><div className="swatches">{colorFilters.map((family) => <button key={family.name} className={selectedColors.includes(family.name) ? 'selected' : ''} aria-label={`Filter by ${family.name}`} aria-pressed={selectedColors.includes(family.name)} title={family.name} style={{ background: family.hex }} onClick={() => toggleColor(family.name)} />)}</div></aside>
         <div className="catalog-results">{filtered.length ? <div className="product-grid shop-grid">{filtered.map((product) => <ProductCard key={product.id} product={product} openProduct={openProduct} action={<button className="quick-add" onClick={() => addToCart(product)}>Quick add</button>} />)}</div> : <div className="empty"><h2>No pieces found</h2><p>Try another search or clear your filters.</p><button className="button primary" onClick={clearFilters}>Clear filters</button></div>}</div>
       </div>
     </section>
@@ -366,14 +408,15 @@ function ProductDetail({ product, addToCart, isSaved, toggleSaved }: { product: 
   const [color, setColor] = useState(colorChoices[0])
   const [quantity, setQuantity] = useState(1)
   const [image, setImage] = useState(product.image)
-  const imageChoices = colorChoices.map((item) => ({ color: item, src: productColorImages[product.id][item] }))
+  const colorImage = (item: string) => productColorImages[product.id]?.[item] ?? product.image
+  const imageChoices = colorChoices.map((item) => ({ color: item, src: colorImage(item) }))
   return <section className="product-page section">
     <div className="breadcrumbs">Home / Shop / {product.audience} / {product.category} / {product.name}</div>
     <div className="product-overview">
       <div className="gallery"><div className="gallery-main"><StoreImage src={image} alt={`${product.name} in ${color}`} /><span className="pill sale">Limited price</span></div><div className="thumbnails">{imageChoices.map((choice) => <button className={choice.src === image ? 'selected' : ''} key={choice.color} onClick={() => { setColor(choice.color); setImage(choice.src) }}><StoreImage src={choice.src} alt={`${product.name} in ${choice.color}`} /></button>)}</div></div>
       <div className="purchase-panel"><div><span className="eyebrow">{product.audience} · {product.category}</span><span className="rating">★ {product.rating} ({product.reviewCount} reviews)</span></div><h1>{product.name}</h1><p className="lead">A considered everyday layer with a clean structure, comfortable movement, and details designed to last beyond the season.</p><div className="price">{money(product.price)} <del>{money(product.price + 700)}</del><span className="pill sale">Save ₱700</span></div>
         <div className="payment-note">Pay in 3 interest-free installments with GCash.</div>
-        <fieldset><legend>Color <span>{color}</span></legend><div className="color-options">{colorChoices.map((item) => <button key={item} className={color === item ? 'selected' : ''} aria-label={`Select ${item}`} style={{ background: colorPalette[item] || '#8a8a82' }} onClick={() => { setColor(item); setImage(productColorImages[product.id][item]) }} />)}</div></fieldset>
+        <fieldset><legend>Color <span>{color}</span></legend><div className="color-options">{colorChoices.map((item) => <button key={item} className={color === item ? 'selected' : ''} aria-label={`Select ${item}`} style={{ background: colorPalette[item] || '#8a8a82' }} onClick={() => { setColor(item); setImage(colorImage(item)) }} />)}</div></fieldset>
         <fieldset><legend>Size <button onClick={() => window.alert(product.audience === 'Baby' ? 'Baby size guide: choose by age. For the best fit, check the child’s height and weight.' : 'Size guide: XS 32–34, S 34–36, M 36–38, L 38–40, XL 40–42')}>Size guide</button></legend><div className="size-options" style={{ gridTemplateColumns: `repeat(${availableSizes.length}, 1fr)` }}>{availableSizes.map((item) => <button className={size === item ? 'selected' : ''} onClick={() => setSize(item)} key={item}>{item}</button>)}</div></fieldset>
         <div className="stock">● In stock · Ready to ship in 1–2 days</div>
         <div className="buy-row"><div className="quantity"><button onClick={() => setQuantity(Math.max(1, quantity - 1))}>−</button><span>{quantity}</span><button onClick={() => setQuantity(quantity + 1)}>+</button></div><button className="button primary" onClick={() => addToCart(product, quantity)}>Add to bag · {money(product.price * quantity)}</button></div>
