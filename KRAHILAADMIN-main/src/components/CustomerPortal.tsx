@@ -218,12 +218,13 @@ export function CustomerPortal({
             onUpdateQty={updateCartQty}
             onRemove={removeFromCart}
             onBackToShop={() => setPage("Storefront")}
-            onPlaceOrder={(payload) => {
-              const order = placeOrder({
+            onPlaceOrder={async (payload) => {
+              const order = await placeOrder({
                 ...payload,
                 items: cart,
                 channel: "Online",
               })
+              if (!order) return notify("Supabase could not confirm your order. Refresh My Orders before retrying.")
               notify(
                 `Order ${order.id} confirmed! Track it live in My Orders.`,
               )

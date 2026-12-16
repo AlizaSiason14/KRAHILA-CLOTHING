@@ -62,6 +62,18 @@ async function writeSession(session: SessionPayload, maxAge = 7200) {
   })
 }
 
+export async function getOrderSession() {
+  const session = await readSession()
+  if (!session?.accessToken) return null
+  const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: `Bearer ${session.accessToken}` } },
+  })
+  const { data, error } = await supabase.auth.getUser(session.accessToken)
+  if (error || !data.user?.email) return null
+  return { supabase, user: data.user }
+}
+
 export const appAuth = {
   async createAccount({ email, fullName, password }: SignupDetails): Promise<AppUser> {
     const supabase = getSupabase()

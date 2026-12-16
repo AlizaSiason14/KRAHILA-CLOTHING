@@ -2,6 +2,7 @@
 
 import Image, { type ImageProps } from 'next/image'
 import Link from 'next/link'
+import { products, type Product } from '@/lib/catalog'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 
 function StoreImage(props: Omit<ImageProps, 'width' | 'height'>) {
@@ -31,43 +32,15 @@ type Page =
   | 'access'
   | 'admin'
 
-type Product = {
-  id: number
-  name: string
-  audience: 'Female' | 'Male' | 'Teenager' | 'Baby'
-  category: string
-  price: number
-  image: string
-  badge?: string
-  colors: string
-  rating: number
-  reviewCount: number
-  review: {
-    quote: string
-    author: string
-    location: string
-  }
-}
-
 type CustomerOrder = {
   id: string
   placed: string
-  status: 'Out for delivery' | 'Processing' | 'Delivered'
+  status: 'Pending' | 'Processing' | 'Shipped' | 'Delivered' | 'Voided'
   total: number
   items: { productId: number; quantity: number }[]
   arrival: string
+  paymentMethod: string
 }
-
-const products: Product[] = [
-  { id: 1, name: 'Relaxed Linen Shirt', audience: 'Female', category: 'Tops', price: 1890, image: '/assets/linen-ivory.jpg', badge: 'New', colors: 'Ivory · Sand · Sage', rating: 4.9, reviewCount: 84, review: { quote: 'The linen feels beautifully soft and the relaxed cut still looks polished after a full day.', author: 'Mika R.', location: 'Quezon City' } },
-  { id: 2, name: 'Heritage Shearling Jacket', audience: 'Male', category: 'Outerwear', price: 3490, image: '/assets/shearling-chestnut.jpg', badge: 'Sale', colors: 'Chestnut · Espresso · Black', rating: 4.8, reviewCount: 126, review: { quote: 'Warm without feeling bulky. The cut sits cleanly over a knit and the finish feels genuinely premium.', author: 'Marco L.', location: 'Makati City' } },
-  { id: 3, name: 'Denim Workwear Jacket', audience: 'Male', category: 'Outerwear', price: 2790, image: '/assets/workwear-indigo.jpg', badge: 'Bestseller', colors: 'Indigo · Washed black · Ecru', rating: 4.9, reviewCount: 98, review: { quote: 'The denim has the right weight and structure. It is an easy everyday layer that gets better with wear.', author: 'Theo A.', location: 'Makati City' } },
-  { id: 4, name: 'Oversized Everyday Hoodie', audience: 'Teenager', category: 'Tops', price: 1890, image: '/assets/hoodie-sage.jpg', badge: 'New', colors: 'Sage · Oat · Charcoal', rating: 4.7, reviewCount: 63, review: { quote: 'The oversized fit is exactly right and the inside is really soft. It has become my everyday hoodie.', author: 'Bea C.', location: 'Pasig City' } },
-  { id: 5, name: 'Bias Cut Midi Dress', audience: 'Female', category: 'Dresses', price: 2990, image: '/assets/dress-black.jpg', colors: 'Black · Pearl · Burgundy', rating: 4.9, reviewCount: 71, review: { quote: 'The drape is so flattering and effortless. I wore it to dinner and felt comfortable all evening.', author: 'Camille S.', location: 'Cebu City' } },
-  { id: 6, name: 'Organic Cotton Baby Romper', audience: 'Baby', category: 'Onesies', price: 890, image: '/assets/romper-oat.jpg', badge: 'New', colors: 'Oat · Chalk · Sky', rating: 4.8, reviewCount: 57, review: { quote: 'The cotton is incredibly soft, the snaps make changes easy, and it washes beautifully.', author: 'Nina P.', location: 'Taguig City' } },
-  { id: 7, name: 'Relaxed Cotton Overshirt', audience: 'Teenager', category: 'Tops', price: 1690, image: '/assets/overshirt-cream.jpg', colors: 'Cream · Stone · Navy', rating: 4.7, reviewCount: 112, review: { quote: 'It works open over a tee or buttoned up. The relaxed fit looks good without feeling too formal.', author: 'Luis G.', location: 'Bacolod City' } },
-  { id: 8, name: 'Soft Knit Baby Set', audience: 'Baby', category: 'Sets', price: 1290, image: '/assets/baby-set-sage.jpg', badge: 'Limited', colors: 'Sage · Oat · Rose', rating: 4.8, reviewCount: 76, review: { quote: 'The knit is soft against sensitive skin and the two-piece set makes dressing very easy.', author: 'Iris M.', location: 'Manila' } },
-]
 
 const productColorImages: Record<number, Record<string, string>> = {
   1: { Ivory: '/assets/linen-ivory.jpg', Sand: '/assets/linen-sand.jpg', Sage: '/assets/linen-sage.jpg' },
@@ -91,11 +64,6 @@ const colorFilters = [
 
 const money = (value: number) => `₱${value.toLocaleString('en-PH')}`
 
-const sampleOrders: CustomerOrder[] = [
-  { id: 'KCL-26018', placed: 'October 20, 2026', status: 'Out for delivery', total: 4680, items: [{ productId: 1, quantity: 1 }, { productId: 3, quantity: 1 }], arrival: 'October 24–26' },
-  { id: 'KCL-25884', placed: 'September 12, 2026', status: 'Delivered', total: 2990, items: [{ productId: 5, quantity: 1 }], arrival: 'Delivered September 16' },
-]
-
 function readStored<T>(key: string, fallback: T): T {
   try {
     if (typeof window === 'undefined') return fallback
@@ -111,7 +79,8 @@ export default function App() {
   const [depth, setDepth] = useState(0)
   const [cart, setCart] = useState<Record<number, number>>(() => readStored('krahila-cart', { 1: 1, 3: 1 }))
   const [wishlist, setWishlist] = useState<number[]>(() => readStored('krahila-wishlist', [1, 2, 3, 4]))
-  const [orders, setOrders] = useState<CustomerOrder[]>(() => readStored('krahila-orders', sampleOrders))
+  const [orders, setOrders] = useState<CustomerOrder[]>([])
+  const [ordersMessage, setOrdersMessage] = useState('')
   const [selected, setSelected] = useState(products[1])
   const [searchOpen, setSearchOpen] = useState(false)
   const [toast, setToast] = useState('')
@@ -124,7 +93,7 @@ export default function App() {
     setSearchOpen(false)
     window.scrollTo({ top: 0, behavior: 'smooth' })
     if (next === page && (next !== 'product' || productId === undefined || productId === selected.id)) return
-    window.history.pushState({ krahila: true, page: next, productId: productId ?? selected.id, depth: depth + 1 }, '')
+    window.history.pushState({ ...window.history.state, krahila: true, page: next, productId: productId ?? selected.id, depth: depth + 1 }, '')
     setDepth(depth + 1)
     setPage(next)
   }
@@ -133,7 +102,7 @@ export default function App() {
     else navigate('home')
   }
   useEffect(() => {
-    window.history.replaceState({ krahila: true, page: 'home', depth: 0 }, '')
+    window.history.replaceState({ ...window.history.state, krahila: true, page: 'home', depth: 0 }, '')
     const onPop = (event: PopStateEvent) => {
       const state = event.state as { krahila?: boolean; page?: Page; productId?: number; depth?: number } | null
       if (state?.krahila && state.page) {
@@ -162,7 +131,25 @@ export default function App() {
   const cartCount = Object.values(cart).reduce((total, quantity) => total + quantity, 0)
   useEffect(() => window.localStorage.setItem('krahila-cart', JSON.stringify(cart)), [cart])
   useEffect(() => window.localStorage.setItem('krahila-wishlist', JSON.stringify(wishlist)), [wishlist])
-  useEffect(() => window.localStorage.setItem('krahila-orders', JSON.stringify(orders)), [orders])
+  useEffect(() => {
+    if (!['account', 'tracking', 'checkout'].includes(page)) return
+    let cancelled = false
+    async function loadOrders() {
+      try {
+        const response = await fetch('/api/orders', { cache: 'no-store' })
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error || 'Unable to load orders.')
+        if (!cancelled) { setOrders(result.orders); setOrdersMessage('') }
+      } catch (error) {
+        if (!cancelled) {
+          setOrders([])
+          setOrdersMessage(error instanceof Error ? error.message : 'Unable to load orders.')
+        }
+      }
+    }
+    void loadOrders()
+    return () => { cancelled = true }
+  }, [page])
 
   return (
     <div className="app-shell">
@@ -196,8 +183,9 @@ export default function App() {
               />
             )}
             {page === 'cart' && <Cart cart={cart} setCart={setCart} navigate={navigate} moveToWishlist={(id) => setWishlist((current) => current.includes(id) ? current : [...current, id])} notify={notify} />}
-            {page === 'checkout' && <Checkout cart={cart} setCart={setCart} navigate={navigate} notify={notify} placeOrder={(order) => setOrders((current) => [order, ...current])} />}
-            {page === 'tracking' && <Tracking />}
+            {ordersMessage && ['account', 'tracking', 'checkout'].includes(page) && <p role="status" className="section">{ordersMessage} <Link href="/account">Open your account</Link></p>}
+            {page === 'checkout' && <Checkout cart={cart} setCart={setCart} navigate={navigate} notify={notify} placeOrder={(order) => setOrders((current) => [order, ...current.filter(item => item.id !== order.id)])} />}
+            {page === 'tracking' && <Tracking orders={orders} />}
             {page === 'about' && <About navigate={navigate} />}
             {page === 'contact' && <Contact notify={notify} />}
             {page === 'account' && <Account orders={orders} wishlistCount={wishlist.length} navigate={navigate} notify={notify} />}
@@ -444,32 +432,110 @@ function Cart({ cart, setCart, navigate, moveToWishlist, notify }: { cart: Recor
   </section>
 }
 
-function Checkout({ cart, setCart, navigate, notify, placeOrder }: { cart: Record<number, number>; setCart: React.Dispatch<React.SetStateAction<Record<number, number>>>; navigate: (page: Page) => void; notify: (message: string) => void; placeOrder: (order: CustomerOrder) => void }) {
-  const [complete, setComplete] = useState(false)
-  const items = products.filter((product) => cart[product.id])
+function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Record<number, number>; setCart: React.Dispatch<React.SetStateAction<Record<number, number>>>; navigate: (page: Page) => void; notify: (message: string) => void; placeOrder: (order: CustomerOrder) => void }) {
+  const [confirmed, setConfirmed] = useState<CustomerOrder | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [requestId, setRequestId] = useState('')
+  const items = products.filter(product => cart[product.id])
   const total = items.reduce((sum, product) => sum + product.price * cart[product.id], 0)
-  const submit = (event: FormEvent<HTMLFormElement>) => {
+  const delivery = total >= 2500 ? 0 : 180
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    placeOrder({
-      id: `KCL-${String(Date.now()).slice(-5)}`,
-      placed: new Intl.DateTimeFormat('en-PH', { dateStyle: 'long' }).format(new Date()),
-      status: 'Processing',
-      total,
-      items: items.map((product) => ({ productId: product.id, quantity: cart[product.id] })),
-      arrival: 'Arrives in 3–5 business days',
-    })
-    setComplete(true)
-    setCart({})
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    if (saving) return
+    const fields = new FormData(event.currentTarget)
+    let id = requestId
+    try {
+      id ||= window.sessionStorage.getItem('krahila-pending-order') || ''
+    } catch { /* The current checkout still retains its reference in memory. */ }
+    id ||= crypto.randomUUID()
+    try {
+      window.sessionStorage.setItem('krahila-pending-order', id)
+    } catch { /* Storage can be unavailable in private browsing. */ }
+    setRequestId(id)
+    setSaving(true)
+    setError('')
+    try {
+      const response = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: id,
+          items: items.map(product => ({ productId: product.id, quantity: cart[product.id] })),
+          firstName: fields.get('firstName'), lastName: fields.get('lastName'),
+          phone: fields.get('phone'), street: fields.get('street'),
+          city: fields.get('city'), postalCode: fields.get('postalCode'),
+          payment: fields.get('payment'),
+        }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || 'Unable to confirm your order.')
+      placeOrder(result.order)
+      setConfirmed(result.order)
+      try {
+        window.sessionStorage.removeItem('krahila-pending-order')
+      } catch { /* The saved order remains confirmed. */ }
+      setCart({})
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Unable to confirm your order.')
+    } finally {
+      setSaving(false)
+    }
   }
-  if (complete) return <section className="confirmation section"><span className="success-mark">✓</span><span className="eyebrow">Order confirmed</span><h1>Thank you, your pieces are being prepared.</h1><p>Order <b>KCL-26018</b> has been confirmed. A receipt and delivery updates will be sent to your email.</p><div className="confirmation-card"><span>Estimated delivery</span><b>October 24–26, 2026</b></div><div className="button-row"><button className="button primary" onClick={() => navigate('tracking')}>Track your order</button><button className="button secondary" onClick={() => navigate('home')}>Return home</button></div></section>
-  return <section className="checkout section"><div className="checkout-head"><span className="eyebrow">Secure checkout</span><h1>Complete your order</h1><p>Delivery → Payment → Review</p></div><form onSubmit={submit}><div className="checkout-form"><h2>Contact & delivery</h2><div className="form-grid"><label>Email address<input required type="email" placeholder="you@example.com" /></label><label>Mobile number<input required type="tel" placeholder="+63 917 000 0000" /></label><label>First name<input required /></label><label>Last name<input required /></label><label className="wide">Street address<input required /></label><label>City<input required /></label><label>Postal code<input required inputMode="numeric" /></label></div><h2>Payment</h2><div className="payment-options"><label><input required type="radio" name="payment" defaultChecked /> GCash</label><label><input type="radio" name="payment" /> Credit / debit card</label><label><input type="radio" name="payment" /> Cash on delivery</label></div><label className="check-label"><input type="checkbox" required /> I agree to the terms and return policy.</label></div><aside className="summary"><h2>Your order</h2>{items.map((product) => <div className="checkout-item" key={product.id}><StoreImage src={product.image} alt="" /><span>{product.name}<small>Qty {cart[product.id]}</small></span><b>{money(product.price * cart[product.id])}</b></div>)}<p><span>Subtotal</span><b>{money(total)}</b></p><p><span>Delivery</span><b>Complimentary</b></p><p className="total"><span>Total</span><b>{money(total)}</b></p><button className="button primary" type="submit">Place order securely</button><button type="button" className="text-link" onClick={() => { notify('Your bag has been saved'); navigate('cart') }}>Return to bag</button></aside></form></section>
+
+  if (confirmed) return <section className="confirmation section">
+    <span className="success-mark">✓</span><h1>Order confirmed</h1>
+    <p>Order <b>{confirmed.id}</b> is saved. Total {money(confirmed.total)}.</p>
+    <p>Payment method {confirmed.paymentMethod}. Payment confirmation is handled separately.</p>
+    <div className="button-row"><button className="button primary" onClick={() => navigate('tracking')}>View order status</button><button className="button secondary" onClick={() => navigate('home')}>Return home</button></div>
+  </section>
+
+  return <section className="checkout section">
+    <div className="checkout-head"><h1>Complete your order</h1><p>Sign in to your account before placing an order.</p><Link href="/account">Open your account</Link></div>
+    <form onSubmit={submit}>
+      <fieldset disabled={saving || !items.length} className="checkout-form">
+        <h2>Contact & delivery</h2>
+        <div className="form-grid">
+          <label>First name<input name="firstName" required maxLength={80} /></label>
+          <label>Last name<input name="lastName" required maxLength={80} /></label>
+          <label>Mobile number<input name="phone" required type="tel" maxLength={40} /></label>
+          <label className="wide">Street address<input name="street" required maxLength={200} /></label>
+          <label>City<input name="city" required maxLength={80} /></label>
+          <label>Postal code<input name="postalCode" required maxLength={20} /></label>
+        </div>
+        <h2>Payment method</h2>
+        <div className="payment-options">{['GCash', 'Credit / debit card', 'Cash on delivery'].map((method, index) => <label key={method}><input type="radio" name="payment" value={method} defaultChecked={index === 0} required /> {method}</label>)}</div>
+        <p>Choosing a payment method records your preference. Payment processing is handled separately.</p>
+        <label className="check-label"><input type="checkbox" required /> I agree to the terms and return policy.</label>
+      </fieldset>
+      <aside className="summary">
+        <h2>Your order</h2>
+        {items.map(product => <div className="checkout-item" key={product.id}><StoreImage src={product.image} alt="" /><span>{product.name}<small>Qty {cart[product.id]}</small></span><b>{money(product.price * cart[product.id])}</b></div>)}
+        <p><span>Subtotal</span><b>{money(total)}</b></p><p><span>Delivery</span><b>{money(delivery)}</b></p>
+        <p className="total"><span>Total</span><b>{money(total + delivery)}</b></p>
+        {error && <p role="alert">{error}</p>}
+        <button className="button primary" type="submit" disabled={saving || !items.length}>{saving ? 'Saving order…' : 'Place order'}</button>
+        <button type="button" className="text-link" disabled={saving} onClick={() => navigate('cart')}>Return to bag</button>
+      </aside>
+    </form>
+  </section>
 }
 
-function Tracking() {
-  const [order, setOrder] = useState('')
-  const [shown, setShown] = useState(true)
-  return <section className="tracking section"><div className="tracking-copy"><span className="eyebrow">Order tracking</span><h1>Follow every step.</h1><p>Enter your order number to see where your Krahila pieces are now.</p><form onSubmit={(e) => { e.preventDefault(); setShown(true) }}><input value={order} onChange={(e) => setOrder(e.target.value)} placeholder="KCL-26018" required /><button className="button primary">Track order</button></form></div>{shown && <div className="tracking-card"><div><span>ORDER KCL-26018</span><b>Estimated delivery: Oct 24–26</b></div><StoreImage src="/assets/28d32.png" alt="Courier route map" /><ol><li className="done"><b>Order confirmed</b><span>October 20 · 10:42 AM</span></li><li className="done"><b>Packed at Krahila Studio</b><span>October 21 · 4:18 PM</span></li><li className="active"><b>Out for delivery</b><span>Today · 8:05 AM</span></li><li><b>Delivered</b><span>Expected today</span></li></ol></div>}</section>
+function Tracking({ orders }: { orders: CustomerOrder[] }) {
+  const [query, setQuery] = useState('')
+  const [searched, setSearched] = useState('')
+  const selected = searched ? orders.find(order => order.id.toLowerCase() === searched.toLowerCase()) : orders[0]
+  return <section className="tracking section">
+    <div className="tracking-copy"><h1>Track your order</h1>
+      <form onSubmit={event => { event.preventDefault(); setSearched(query.trim()) }}>
+        <input aria-label="Order number" value={query} onChange={event => setQuery(event.target.value)} placeholder="Order number" required />
+        <button className="button primary">Track order</button>
+      </form>
+    </div>
+    {selected ? <div className="tracking-card"><h2>{selected.id}</h2><p>Status {selected.status}</p><p>Placed {selected.placed}</p><p>Total {money(selected.total)}</p></div> : <p>{searched ? 'No matching order in your account.' : 'Sign in to view your saved orders.'}</p>}
+  </section>
 }
 
 function About({ navigate }: { navigate: (page: Page) => void }) {

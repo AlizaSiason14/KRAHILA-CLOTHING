@@ -1,3 +1,4 @@
+import { Suppliers, Transactions } from "./Operations"
 import { FormEvent, useState } from "react"
 import {
   ASSETS_BASE,
@@ -13,6 +14,8 @@ const nav: { page: AdminPage; icon: string }[] = [
   { page: "Products", icon: "227e3.svg" },
   { page: "Inventory", icon: "f14a9.svg" },
   { page: "Customers", icon: "191e9.svg" },
+  { page: "Transactions", icon: "c1343.svg" },
+  { page: "Suppliers", icon: "f14a9.svg" },
   { page: "Sales", icon: "c1343.svg" },
   { page: "Reports", icon: "abd99.svg" },
   { page: "Settings", icon: "432a1.svg" },
@@ -28,6 +31,8 @@ const titles: Record<AdminPage, string> = {
   Reports: "Reports & Deep Analytics",
   Settings: "Apparel Enterprise Settings",
   Staff: "Staff Registry & Roles",
+  Suppliers: "Supplier Dashboard",
+  Transactions: "Transaction Records",
 }
 
 export function AdminPortal({
@@ -37,7 +42,7 @@ export function AdminPortal({
   notify: (msg: string) => void
   onSwitchToCustomer: () => void
 }) {
-  const { settings, inventory, orders } = useStore()
+  const { settings, inventory, orders, ordersError, ordersLoading, ordersSaving } = useStore()
   const [loggedIn, setLoggedIn] = useState(false)
   const [role, setRole] = useState("Admin")
   const [page, setPage] = useState<AdminPage>("Dashboard")
@@ -192,9 +197,13 @@ export function AdminPortal({
         </div>
 
         <div className="p-4 md:p-6">
+          {ordersError && <p role="alert" className="card mb-4 text-red-700">Supabase transactions · {ordersError}</p>}
+          {(ordersLoading || ordersSaving) && <p role="status" className="mb-3 text-xs">Syncing transactions with Supabase…</p>}
           {page === "Dashboard" && (
             <Dashboard search={search} setPage={setPage} />
           )}
+          {page === "Suppliers" && <Suppliers search={search} />}
+          {page === "Transactions" && <Transactions search={search} />}
           {page === "Products" && <Products search={search} notify={notify} />}
           {page === "Inventory" && (
             <Inventory search={search} notify={notify} />
@@ -669,10 +678,10 @@ function Products({
   search: string
   notify: (s: string) => void
 }) {
-  const { products, inventory, settings, addProduct, getProductTotalStock } =
+  const { products, inventory, settings, categories, addCategory, addProduct, getProductTotalStock } =
     useStore()
   const [category, setCategory] = useState("All")
-  const [size, setSize] = useState("M")
+  const [size, setSize] = useState("All")
   const [selectedId, setSelectedId] = useState(products[0]?.id || "")
   const [adding, setAdding] = useState(false)
   const [newName, setNewName] = useState("")
@@ -684,7 +693,7 @@ function Products({
   const visible = products.filter(
     (p) =>
       (category === "All" || p.category === category) &&
-      p.sizes.includes(size) &&
+      (size === "All" || p.sizes.includes(size)) &&
       p.name.toLowerCase().includes(search.toLowerCase()),
   )
   const activeProduct =
@@ -719,8 +728,21 @@ function Products({
       <aside className="space-y-5 text-[10px]">
         <div>
           <p className="label">CATEGORY</p>
+          <select className="input mb-2" aria-label="Product category" value={category} onChange={e => setCategory(e.target.value)}>
+            <option value="All">All Categories</option>
+            {[...new Set([...categories, ...products.map(p => p.category)])].map(c => <option key={c}>{c}</option>)}
+          </select>
+          <form className="flex gap-1 mb-3" onSubmit={e => {
+            e.preventDefault()
+            const form = e.currentTarget
+            const name = String(new FormData(form).get("category") || "").trim()
+            if (name) { addCategory(name); form.reset() }
+          }}>
+            <input className="input min-w-0" name="category" aria-label="New category" placeholder="New category" required maxLength={60} />
+            <button className="secondary">Add</button>
+          </form>
           <div className="flex flex-wrap gap-1">
-            {["All", "Tops", "Outerwear", "Denim", "Activewear"].map((c) => (
+            {["All", ...new Set([...categories, ...products.map(p => p.category)])].map((c) => (
               <button
                 type="button"
                 onClick={() => setCategory(c)}
@@ -734,7 +756,7 @@ function Products({
         </div>
         <div>
           <p className="label">AVAILABLE SIZES</p>
-          {["XS", "S", "M", "L", "XL"].map((s) => (
+          {["All", "XS", "S", "M", "L", "XL"].map((s) => (
             <label className="mb-1.5 flex gap-2" key={s}>
               <input
                 type="radio"
@@ -785,10 +807,7 @@ function Products({
                   value={newCategory}
                   onChange={(e) => setNewCategory(e.target.value)}
                 >
-                  <option>Outerwear</option>
-                  <option>Denim</option>
-                  <option>Tops</option>
-                  <option>Activewear</option>
+                  {categories.map(c => <option key={c}>{c}</option>)}
                 </select>
               </Field>
               <Field label={`PRICE (${settings.currencySymbol})`}>
@@ -1265,7 +1284,7 @@ function Sales({
     Math.round(basketSubtotal * (settings.taxRate / 100) * 100) / 100
   const basketTotal = basketSubtotal + basketTax
 
-  const finalizePosOrder = () => {
+  const finalizePosOrder = async () => {
     const itemsToPlace =
       basket.length > 0
         ? basket
@@ -1284,7 +1303,7 @@ function Sales({
             ]
           : []
     if (itemsToPlace.length === 0) return
-    const created = placeOrder({
+    const created = await placeOrder({
       customerName: customerName.trim() || "Walk-In Client",
       customerEmail: "pos-walkin@krahilaline.com",
       shippingAddress: "In-Store Pickup · Talisay Commercial Center",
@@ -1293,6 +1312,7 @@ function Sales({
       paymentMethod: pay,
       channel: "POS",
     })
+    if (!created) return notify("Order was not confirmed. Check the Supabase error and refresh before retrying.")
     setBasket([])
     setSelectedOrderId(created.id)
     notify(`POS Order ${created.id} placed using ${pay}.`)
@@ -1499,8 +1519,8 @@ function Sales({
                   <button
                     type="button"
                     key={st}
-                    onClick={() => {
-                      updateOrderStatus(activeOrder.id, st)
+                    onClick={async () => {
+                      if (!await updateOrderStatus(activeOrder.id, st)) return notify("Order update failed. Check the Supabase error.")
                       notify(
                         `Order ${activeOrder.id} marked as ${st} (synced to Customer Portal).`,
                       )
@@ -1552,8 +1572,8 @@ function Sales({
               <button
                 type="button"
                 className="secondary text-red-600"
-                onClick={() => {
-                  updateOrderStatus(activeOrder.id, "Voided")
+                onClick={async () => {
+                  if (!await updateOrderStatus(activeOrder.id, "Voided")) return notify("Order update failed. Check the Supabase error.")
                   notify(`Order ${activeOrder.id} voided.`)
                 }}
               >

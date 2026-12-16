@@ -9,6 +9,8 @@ export type AdminPage =
   | "Reports"
   | "Settings"
   | "Staff"
+  | "Suppliers"
+  | "Transactions"
 
 export type CustomerPage = "Storefront" | "ProductDetail" | "Cart" | "Orders" | "Account"
 
@@ -55,6 +57,7 @@ export interface OrderItem {
 }
 
 export interface Order {
+  sample?: boolean
   id: string
   customerName: string
   customerEmail: string
@@ -121,4 +124,23 @@ export interface StoreSettings {
   currencySymbol: string
   realtimeSync: boolean
   lowStockAlerts: boolean
+}
+
+export interface Supplier {
+  id: string
+  name: string
+  email: string
+  phone: string
+  address: string
+  active: boolean
+}
+
+export interface PurchaseOrder {
+  id: string
+  supplierId: string
+  sku: string
+  quantity: number
+  unitCost: number
+  createdAt: string
+  receivedAt?: string
 }

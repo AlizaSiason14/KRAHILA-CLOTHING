@@ -1,6 +1,9 @@
-import { createContext, ReactNode, useContext, useEffect, useState } from "react"
+import { fetchOrders, orderToRow } from "./lib/orders"
+import { createContext, ReactNode, useContext, useEffect, useRef, useState } from "react"
 import { supabase } from "./lib/supabase"
 import {
+  Supplier,
+  PurchaseOrder,
   CartItem,
   CustomerProfile,
   CustomerTier,
@@ -236,113 +239,6 @@ const initialInventory: InventoryItem[] = [
   },
 ]
 
-const initialOrders: Order[] = [
-  {
-    id: "ORD-9482",
-    customerName: "Amélie Vautour",
-    customerEmail: "amelie.vautour@atelier.fr",
-    shippingAddress: "12 Rue de l’Odéon, Paris, France, 75006",
-    phone: "+33 6 1234 5678",
-    items: [
-      {
-        productId: "prod-trench",
-        sku: "TL-CT-EM-M",
-        name: "Chelsea Wool Trench",
-        size: "M",
-        color: "Emerald Green",
-        qty: 1,
-        unitPrice: 1240,
-        image: "b3cb1.png",
-      },
-    ],
-    subtotal: 1240,
-    tax: 0,
-    total: 1240,
-    paymentMethod: "Debit/Credit",
-    status: "Delivered",
-    createdAt: "Oct 12, 2026, 2:40 PM",
-    channel: "Online",
-  },
-  {
-    id: "ORD-9481",
-    customerName: "Marcus Vance",
-    customerEmail: "m.vance@studio.io",
-    shippingAddress: "48 Mercer Street, Suite 4B, New York, NY",
-    phone: "+1 212 555 0194",
-    items: [
-      {
-        productId: "prod-denim",
-        sku: "TL-DN-IN-M",
-        name: "Selvage Denim Utility Jacket",
-        size: "M",
-        color: "Indigo",
-        qty: 1,
-        unitPrice: 340,
-        image: "faf81.png",
-      },
-    ],
-    subtotal: 340,
-    tax: 0,
-    total: 340,
-    paymentMethod: "Debit/Credit",
-    status: "Shipped",
-    createdAt: "Oct 13, 2026, 11:15 AM",
-    channel: "Online",
-  },
-  {
-    id: "ORD-9480",
-    customerName: "Sophia Loren",
-    customerEmail: "sophia@roma-style.it",
-    shippingAddress: "Via Condotti 21, Rome, Italy",
-    phone: "+39 06 555 8821",
-    items: [
-      {
-        productId: "prod-cashmere",
-        sku: "TL-SW-CH-M",
-        name: "Merino Knit Cashmere",
-        size: "M",
-        color: "Chalk White",
-        qty: 1,
-        unitPrice: 490,
-        image: "285d2.png",
-      },
-    ],
-    subtotal: 490,
-    tax: 0,
-    total: 490,
-    paymentMethod: "Bank Link",
-    status: "Processing",
-    createdAt: "Oct 14, 2026, 4:05 PM",
-    channel: "Online",
-  },
-  {
-    id: "ORD-9479",
-    customerName: "Arthur Pendragon",
-    customerEmail: "arthur@camelot.co.uk",
-    shippingAddress: "14 Savile Row, Mayfair, London",
-    phone: "+44 20 7946 0921",
-    items: [
-      {
-        productId: "prod-overcoat",
-        sku: "TL-OC-SL-M",
-        name: "Tailored Wool Overcoat",
-        size: "M",
-        color: "Slate Gray",
-        qty: 1,
-        unitPrice: 980,
-        image: "b921c.png",
-      },
-    ],
-    subtotal: 980,
-    tax: 0,
-    total: 980,
-    paymentMethod: "Cash Store",
-    status: "Pending",
-    createdAt: "Oct 15, 2026, 9:20 AM",
-    channel: "POS",
-  },
-]
-
 const initialCustomers: CustomerProfile[] = [
   {
     id: "cust-1",
@@ -488,6 +384,9 @@ const initialSettings: StoreSettings = {
 }
 
 interface PersistedState {
+  categories: string[]
+  suppliers: Supplier[]
+  purchases: PurchaseOrder[]
   products: Product[]
   inventory: InventoryItem[]
   orders: Order[]
@@ -500,9 +399,12 @@ interface PersistedState {
 }
 
 const defaultState: PersistedState = {
+  categories: ["Shirts", "Trousers", "Dresses", "Jackets", "Knitwear", "Denim", "Tops", "Apparel", "Outerwear", "Activewear", "Accessories"],
+  suppliers: [],
+  purchases: [],
   products: initialProducts,
   inventory: initialInventory,
-  orders: initialOrders,
+  orders: [],
   customers: initialCustomers,
   staff: initialStaff,
   locations: initialLocations,
@@ -516,13 +418,22 @@ function loadState(): PersistedState {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (!raw) return defaultState
     const parsed = JSON.parse(raw) as Partial<PersistedState>
-    return { ...defaultState, ...parsed }
+    return { ...defaultState, ...parsed, orders: [] }
   } catch {
     return defaultState
   }
 }
 
 interface StoreContextValue extends PersistedState {
+  addCategory: (name: string) => void
+  saveSupplier: (supplier: Supplier) => void
+  addPurchase: (purchase: PurchaseOrder) => void
+  receivePurchase: (id: string) => void
+  importSampleTransactions: () => Promise<void>
+  refreshOrders: () => Promise<void>
+  ordersLoading: boolean
+  ordersSaving: boolean
+  ordersError: string
   activeCustomer: CustomerProfile
   setActiveCustomerId: (id: string) => void
   registerCustomer: (input: {
@@ -545,8 +456,8 @@ interface StoreContextValue extends PersistedState {
     items: OrderItem[]
     paymentMethod: string
     channel: "Online" | "POS"
-  }) => Order
-  updateOrderStatus: (orderId: string, status: OrderStatus) => void
+  }) => Promise<Order | null>
+  updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<boolean>
   addProduct: (
     product: Omit<Product, "id">,
     initialQty: number,
@@ -566,10 +477,35 @@ const StoreContext = createContext<StoreContextValue | null>(null)
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<PersistedState>(loadState)
+  const [ordersLoading, setOrdersLoading] = useState(true)
+  const [ordersSaving, setOrdersSaving] = useState(false)
+  const [ordersError, setOrdersError] = useState("")
+  const orderMutation = useRef(false)
+  const ordersRequest = useRef(0)
+
+  const refreshOrders = async () => {
+    const request = ++ordersRequest.current
+    setOrdersLoading(true)
+    setOrdersError("")
+    try {
+      const orders = await fetchOrders()
+      if (request === ordersRequest.current) setState(s => ({ ...s, orders }))
+    } catch (error) {
+      if (request === ordersRequest.current) setOrdersError(error instanceof Error ? error.message : "Unable to load Supabase orders.")
+    } finally {
+      if (request === ordersRequest.current) setOrdersLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void refreshOrders()
+    return () => { ordersRequest.current++ }
+  }, [])
+
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, orders: [] }))
     } catch {
       // ignore storage quota errors
     }
@@ -639,6 +575,94 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const setActiveCustomerId = (id: string) => {
     setState((s) => ({ ...s, activeCustomerId: id }))
+  }
+
+  const addCategory = (name: string) => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    setState(s => ({
+      ...s,
+      categories: s.categories.some(c => c.toLowerCase() === trimmed.toLowerCase())
+        ? s.categories : [...s.categories, trimmed],
+    }))
+  }
+
+  const saveSupplier = (supplier: Supplier) => {
+    if (!supplier.name.trim()) return
+    setState(s => ({
+      ...s,
+      suppliers: [...s.suppliers.filter(item => item.id !== supplier.id), supplier],
+    }))
+  }
+
+  const addPurchase = (purchase: PurchaseOrder) => {
+    setState(s => {
+      if (!s.suppliers.some(item => item.id === purchase.supplierId && item.active) ||
+          !s.inventory.some(item => item.sku === purchase.sku) ||
+          !Number.isInteger(purchase.quantity) || purchase.quantity <= 0 ||
+          !Number.isFinite(purchase.unitCost) || purchase.unitCost < 0) return s
+      return { ...s, purchases: [...s.purchases, purchase] }
+    })
+  }
+
+  const receivePurchase = (id: string) => {
+    setState(s => {
+      const purchase = s.purchases.find(item => item.id === id)
+      if (!purchase || purchase.receivedAt) return s
+      const target = s.inventory.find(item => item.sku === purchase.sku)
+      if (!target) return s
+      return {
+        ...s,
+        inventory: s.inventory.map(item => item === target ? { ...item, qty: item.qty + purchase.quantity } : item),
+        purchases: s.purchases.map(item => item.id === id ? { ...item, receivedAt: new Date().toISOString() } : item),
+      }
+    })
+  }
+
+  const importSampleTransactions = async () => {
+    if (orderMutation.current || !state.products.length) return
+    orderMutation.current = true
+    setOrdersSaving(true)
+    setOrdersError("")
+    try {
+      const s = state
+      const samples: Order[] = []
+      for (let month = 2; month <= 9; month++) {
+        for (let day = 2; day <= 26; day += 4) {
+          const product = s.products[(month + day) % s.products.length]
+          const qty = 1 + day % 3
+          const subtotal = Math.round(product.price * qty * 100) / 100
+          const tax = Math.round(subtotal * s.settings.taxRate) / 100
+          samples.push({
+            id: `SAMPLE-2026-${month}-${day}`,
+            sample: true,
+            customerName: `Sample customer ${day}`,
+            customerEmail: `sample-${day}@example.invalid`,
+            shippingAddress: "Sample address",
+            phone: "",
+            items: [{
+              productId: product.id, sku: `SAMPLE-${product.skuPrefix}`, name: product.name,
+              size: product.sizes[0], color: product.colors[0], qty,
+              unitPrice: product.price, image: product.image,
+            }],
+            subtotal, tax, total: Math.round((subtotal + tax) * 100) / 100,
+            paymentMethod: day % 2 ? "Cash" : "GCash",
+            status: "Delivered", channel: day % 3 ? "POS" : "Online",
+            createdAt: new Date(Date.UTC(2026, month - 1, day, 4)).toISOString(),
+          })
+        }
+      }
+      const { error } = await supabase.from("orders").upsert(
+        samples.map(orderToRow), { onConflict: "id", ignoreDuplicates: true },
+      )
+      if (error) throw new Error(error.message)
+      await refreshOrders()
+    } catch (error) {
+      setOrdersError(error instanceof Error ? error.message : "Sample import failed.")
+    } finally {
+      orderMutation.current = false
+      setOrdersSaving(false)
+    }
   }
 
   const registerCustomer: StoreContextValue["registerCustomer"] = (input) => {
@@ -774,120 +798,128 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState((s) => ({ ...s, cart: [] }))
   }
 
-  const placeOrder: StoreContextValue["placeOrder"] = (input) => {
-    const subtotal = input.items.reduce(
-      (sum, item) => sum + item.unitPrice * item.qty,
-      0,
-    )
-    const tax = Math.round(subtotal * (state.settings.taxRate / 100) * 100) / 100
-    const total = Math.round((subtotal + tax) * 100) / 100
-    const nextNum = 9483 + state.orders.length
-    const order: Order = {
-      id: `ORD-${nextNum}`,
-      customerName: input.customerName,
-      customerEmail: input.customerEmail,
-      shippingAddress: input.shippingAddress,
-      phone: input.phone,
-      items: input.items,
-      subtotal,
-      tax,
-      total,
-      paymentMethod: input.paymentMethod,
-      status: input.channel === "POS" ? "Delivered" : "Pending",
-      createdAt: new Date().toLocaleString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      }),
-      channel: input.channel,
-    }
-
-    supabase
-      .from("orders")
-      .insert({
-        id: order.id,
-        customer_name: order.customerName,
-        customer_email: order.customerEmail,
-        shipping_address: order.shippingAddress,
-        phone: order.phone,
-        items: order.items,
-        subtotal: order.subtotal,
-        tax: order.tax,
-        total: order.total,
-        payment_method: order.paymentMethod,
-        status: order.status,
-        channel: order.channel,
-      })
-      .then(() => {})
-
-    setState((s) => {
-      // Deduct inventory matching productId + size + color (or fallback to productId)
-      const nextInventory = s.inventory.map((inv) => {
-        const matched = input.items.find(
-          (item) =>
-            item.productId === inv.productId &&
-            item.size === inv.size &&
-            item.color === inv.color,
-        )
-        if (matched) {
-          return { ...inv, qty: Math.max(0, inv.qty - matched.qty) }
-        }
-        return inv
-      })
-
-      // Update customer spend or add customer if new
-      const existingCust = s.customers.find(
-        (c) =>
-          c.email.toLowerCase() === input.customerEmail.toLowerCase() ||
-          c.name.toLowerCase() === input.customerName.toLowerCase(),
+  const placeOrder: StoreContextValue["placeOrder"] = async (input) => {
+    if (orderMutation.current) return null
+    orderMutation.current = true
+    setOrdersSaving(true)
+    setOrdersError("")
+    try {
+      const subtotal = input.items.reduce(
+        (sum, item) => sum + item.unitPrice * item.qty,
+        0,
       )
-
-      const nextCustomers = existingCust
-        ? s.customers.map((c) => {
-            if (c.id !== existingCust.id) return c
-            const nextSpend = c.totalSpend + total
-            return {
-              ...c,
-              totalSpend: nextSpend,
-              tier: getTierFromSpend(nextSpend),
-            }
-          })
-        : [
-            {
-              id: generateUuid(),
-              name: input.customerName,
-              email: input.customerEmail,
-              phone: input.phone || "+63 917 000 0000",
-              sizePref: input.items[0]?.size || "M",
-              fitPref: "Standard",
-              tier: getTierFromSpend(total),
-              totalSpend: total,
-              shippingAddress: input.shippingAddress,
-              avatar: "07adf.png",
-              memberSince: "Dec 2026",
-            },
-            ...s.customers,
-          ]
-
-      return {
-        ...s,
-        orders: [order, ...s.orders],
-        inventory: nextInventory,
-        customers: nextCustomers,
-        cart: input.channel === "Online" ? [] : s.cart,
+      const tax = Math.round(subtotal * (state.settings.taxRate / 100) * 100) / 100
+      const total = Math.round((subtotal + tax) * 100) / 100
+      const order: Order = {
+        id: `ORD-${generateUuid()}`,
+        customerName: input.customerName,
+        customerEmail: input.customerEmail,
+        shippingAddress: input.shippingAddress,
+        phone: input.phone,
+        items: input.items,
+        subtotal,
+        tax,
+        total,
+        paymentMethod: input.paymentMethod,
+        status: input.channel === "POS" ? "Delivered" : "Pending",
+        createdAt: new Date().toISOString(),
+        channel: input.channel,
       }
-    })
 
-    return order
+      const { data, error } = await supabase.from("orders").insert(orderToRow(order)).select("id").single()
+      if (error) throw new Error(error.message)
+      if (!data) throw new Error("Supabase did not confirm the order.")
+      ordersRequest.current++
+      setOrdersLoading(false)
+
+      setState((s) => {
+        // Deduct inventory matching productId + size + color (or fallback to productId)
+        const nextInventory = s.inventory.map((inv) => {
+          const matched = input.items.find(
+            (item) =>
+              item.productId === inv.productId &&
+              item.size === inv.size &&
+              item.color === inv.color,
+          )
+          if (matched) {
+            return { ...inv, qty: Math.max(0, inv.qty - matched.qty) }
+          }
+          return inv
+        })
+
+        // Update customer spend or add customer if new
+        const existingCust = s.customers.find(
+          (c) =>
+            c.email.toLowerCase() === input.customerEmail.toLowerCase() ||
+            c.name.toLowerCase() === input.customerName.toLowerCase(),
+        )
+
+        const nextCustomers = existingCust
+          ? s.customers.map((c) => {
+              if (c.id !== existingCust.id) return c
+              const nextSpend = c.totalSpend + total
+              return {
+                ...c,
+                totalSpend: nextSpend,
+                tier: getTierFromSpend(nextSpend),
+              }
+            })
+          : [
+              {
+                id: generateUuid(),
+                name: input.customerName,
+                email: input.customerEmail,
+                phone: input.phone || "+63 917 000 0000",
+                sizePref: input.items[0]?.size || "M",
+                fitPref: "Standard",
+                tier: getTierFromSpend(total),
+                totalSpend: total,
+                shippingAddress: input.shippingAddress,
+                avatar: "07adf.png",
+                memberSince: "Dec 2026",
+              },
+              ...s.customers,
+            ]
+
+        return {
+          ...s,
+          orders: [order, ...s.orders],
+          inventory: nextInventory,
+          customers: nextCustomers,
+          cart: input.channel === "Online" ? [] : s.cart,
+        }
+      })
+
+      return order
+    } catch (error) {
+      setOrdersError(error instanceof Error ? error.message : "Unable to save order.")
+      return null
+    } finally {
+      orderMutation.current = false
+      setOrdersSaving(false)
+    }
   }
 
-  const updateOrderStatus = (orderId: string, status: OrderStatus) => {
-    setState((s) => ({
-      ...s,
-      orders: s.orders.map((o) => (o.id === orderId ? { ...o, status } : o)),
-    }))
+  const updateOrderStatus = async (orderId: string, status: OrderStatus) => {
+    if (orderMutation.current) return false
+    orderMutation.current = true
+    setOrdersSaving(true)
+    setOrdersError("")
+    try {
+      const { data, error } = await supabase.from("orders").update({ status }).eq("id", orderId).select("id").single()
+      if (error) throw new Error(error.message)
+      if (!data) throw new Error("Supabase did not confirm the update.")
+      ordersRequest.current++
+      setOrdersLoading(false)
+      setState(s => ({ ...s, orders: s.orders.map(order => order.id === orderId ? { ...order, status } : order) }))
+      return true
+    } catch (error) {
+      setOrdersError(error instanceof Error ? error.message : "Unable to update order.")
+      return false
+    } finally {
+      orderMutation.current = false
+      setOrdersSaving(false)
+    }
   }
 
   const addProduct = (
@@ -983,7 +1015,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }
 
   const resetDemoData = () => {
-    setState(defaultState)
+    setState(s => ({ ...defaultState, orders: s.orders }))
     try {
       window.localStorage.removeItem(STORAGE_KEY)
     } catch {
@@ -995,6 +1027,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     <StoreContext.Provider
       value={{
         ...state,
+        addCategory, saveSupplier, addPurchase, receivePurchase, importSampleTransactions,
+        refreshOrders, ordersLoading, ordersSaving, ordersError,
         activeCustomer,
         setActiveCustomerId,
         registerCustomer,

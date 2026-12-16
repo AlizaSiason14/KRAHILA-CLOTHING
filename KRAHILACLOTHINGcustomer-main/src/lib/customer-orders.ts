@@ -1,0 +1,36 @@
+import 'server-only'
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+type OrderRow = {
+  id: string
+  created_at: string
+  status: string
+  total: number
+  payment_method: string
+  items: { productId: string; qty: number }[]
+}
+
+export function orderView(row: OrderRow) {
+  return {
+    id: row.id,
+    placed: new Date(row.created_at).toLocaleDateString('en-PH'),
+    status: row.status,
+    total: Number(row.total),
+    items: row.items.map(item => ({ productId: Number(item.productId), quantity: item.qty })),
+    arrival: row.status === 'Delivered' ? 'Delivered' : 'Delivery updates will appear here.',
+    paymentMethod: row.payment_method,
+  }
+}
+
+export async function customerOrders(supabase: SupabaseClient, email: string) {
+  const orders = []
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await supabase.from('orders').select('*')
+      .eq('customer_email', email)
+      .order('created_at', { ascending: false }).order('id')
+      .range(offset, offset + 499)
+    if (error) throw new Error('Unable to load orders from Supabase. Please retry.')
+    orders.push(...(data ?? []).map(orderView))
+    if (!data || data.length < 500) return orders
+  }
+}
