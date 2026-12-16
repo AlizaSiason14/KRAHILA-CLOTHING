@@ -26,4 +26,3 @@ export const products: Product[] = [
   { id: 7, name: 'Relaxed Cotton Overshirt', audience: 'Teenager', category: 'Tops', price: 1690, image: '/assets/overshirt-cream.jpg', colors: 'Cream · Stone · Navy', rating: 4.7, reviewCount: 112, review: { quote: 'It works open over a tee or buttoned up. The relaxed fit looks good without feeling too formal.', author: 'Luis G.', location: 'Bacolod City' } },
   { id: 8, name: 'Soft Knit Baby Set', audience: 'Baby', category: 'Sets', price: 1290, image: '/assets/baby-set-sage.jpg', badge: 'Limited', colors: 'Sage · Oat · Rose', rating: 4.8, reviewCount: 76, review: { quote: 'The knit is soft against sensitive skin and the two-piece set makes dressing very easy.', author: 'Iris M.', location: 'Manila' } },
 ]
-
