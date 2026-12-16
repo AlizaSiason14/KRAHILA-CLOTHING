@@ -2,6 +2,7 @@ import { fetchOrders, orderToRow } from "./lib/orders"
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from "react"
 import { supabase } from "./lib/supabase"
 import {
+  VariantStockChange,
   Supplier,
   PurchaseOrder,
   CartItem,
@@ -463,6 +464,8 @@ interface StoreContextValue extends PersistedState {
     initialQty: number,
     warehouse: string,
   ) => void
+  updateProduct: (id: string, patch: Pick<Product, "name" | "category" | "price" | "material" | "description">, stockChanges: VariantStockChange[]) => void
+  deleteProduct: (id: string) => boolean
   restockInventory: (sku: string, addQty: number) => void
   toggleStaffActive: (id: string) => void
   inviteStaff: (member: Omit<StaffMember, "id" | "lastLogin" | "avatar" | "active">) => void
@@ -833,18 +836,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setOrdersLoading(false)
 
       setState((s) => {
-        // Deduct inventory matching productId + size + color (or fallback to productId)
-        const nextInventory = s.inventory.map((inv) => {
-          const matched = input.items.find(
-            (item) =>
-              item.productId === inv.productId &&
-              item.size === inv.size &&
-              item.color === inv.color,
-          )
-          if (matched) {
-            return { ...inv, qty: Math.max(0, inv.qty - matched.qty) }
-          }
-          return inv
+        const remaining = new Map<string, number>()
+        for (const item of input.items) {
+          const key = JSON.stringify([item.productId, item.size, item.color])
+          remaining.set(key, (remaining.get(key) || 0) + item.qty)
+        }
+        const nextInventory = s.inventory.map(item => {
+          const key = JSON.stringify([item.productId, item.size, item.color])
+          const deducted = Math.min(item.qty, remaining.get(key) || 0)
+          remaining.set(key, (remaining.get(key) || 0) - deducted)
+          return { ...item, qty: item.qty - deducted }
         })
 
         // Update customer spend or add customer if new
@@ -950,6 +951,103 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }))
   }
 
+  const updateProduct: StoreContextValue["updateProduct"] = (
+    id,
+    patch,
+    stockChanges,
+  ) => {
+    if (
+      !patch.name.trim() ||
+      !patch.category.trim() ||
+      !Number.isFinite(patch.price) ||
+      patch.price < 0
+    )
+      return
+    const updated = {
+      ...patch,
+      name: patch.name.trim(),
+      category: patch.category.trim(),
+    }
+    setState((s) => {
+      const product = s.products.find((item) => item.id === id)
+      if (
+        !product ||
+        stockChanges.some(
+          (change) =>
+            !Number.isSafeInteger(change.qty) ||
+            change.qty < 0 ||
+            !change.warehouse.trim() ||
+            !product.sizes.includes(change.size) ||
+            !product.colors.includes(change.color),
+        )
+      )
+        return s
+      let inventory = s.inventory.map((item) =>
+        item.productId === id ? { ...item, productName: updated.name } : item,
+      )
+      for (const change of stockChanges) {
+        const matches = (item: InventoryItem) =>
+          item.productId === id &&
+          item.size === change.size &&
+          item.color === change.color &&
+          item.warehouse === change.warehouse
+        const first = inventory.findIndex(matches)
+        if (first === -1) {
+          inventory.push({
+            sku: `${product.skuPrefix}-${generateUuid()}`,
+            productId: id,
+            productName: updated.name,
+            size: change.size,
+            color: change.color,
+            warehouse: change.warehouse,
+            qty: change.qty,
+            reorderLevel: 15,
+            image: product.image,
+          })
+        } else {
+          inventory = inventory.map((item, index) =>
+            matches(item)
+              ? { ...item, qty: index === first ? change.qty : 0 }
+              : item,
+          )
+        }
+      }
+      return {
+        ...s,
+        products: s.products.map((item) =>
+          item.id === id ? { ...item, ...updated } : item,
+        ),
+        inventory,
+        cart: s.cart.map((item) =>
+          item.productId === id
+            ? { ...item, name: updated.name, unitPrice: updated.price }
+            : item,
+        ),
+      }
+    })
+  }
+
+  const deleteProduct = (id: string) => {
+    const skus = new Set(
+      state.inventory
+        .filter((item) => item.productId === id)
+        .map((item) => item.sku),
+    )
+    if (
+      state.purchases.some(
+        (purchase) => skus.has(purchase.sku) && !purchase.receivedAt,
+      )
+    )
+      return false
+    setState((s) => ({
+      ...s,
+      products: s.products.filter((product) => product.id !== id),
+      inventory: s.inventory.filter((item) => item.productId !== id),
+      cart: s.cart.filter((item) => item.productId !== id),
+    }))
+    return true
+  }
+
   const restockInventory = (sku: string, addQty: number) => {
     setState((s) => ({
       ...s,
@@ -998,20 +1096,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     size: string,
     color: string,
   ): number => {
-    const exact = state.inventory.find(
-      (i) => i.productId === productId && i.size === size && i.color === color,
-    )
-    if (exact) return exact.qty
-    // If variant isn't explicitly tracked in inventory table yet, fall back to product's available stock
-    const sameProd = state.inventory.filter((i) => i.productId === productId)
-    if (sameProd.length === 0) return 12
-    return Math.max(4, Math.floor(sameProd[0].qty / 2))
+    return state.inventory
+      .filter(item => item.productId === productId && item.size === size && item.color === color)
+      .reduce((sum, item) => sum + item.qty, 0)
   }
 
   const getProductTotalStock = (productId: string): number => {
-    const rows = state.inventory.filter((i) => i.productId === productId)
-    if (rows.length === 0) return 12
-    return rows.reduce((sum, r) => sum + r.qty, 0)
+    return state.inventory
+      .filter(item => item.productId === productId)
+      .reduce((sum, item) => sum + item.qty, 0)
   }
 
   const resetDemoData = () => {
@@ -1041,6 +1134,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         updateOrderStatus,
         addProduct,
         restockInventory,
+        updateProduct,
+        deleteProduct,
         toggleStaffActive,
         inviteStaff,
         addLocation,

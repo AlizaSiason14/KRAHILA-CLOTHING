@@ -1,3 +1,4 @@
+import { ProductEditor } from "./ProductEditor"
 import { Suppliers, Transactions } from "./Operations"
 import { FormEvent, useState } from "react"
 import {
@@ -678,11 +679,56 @@ function Products({
   search: string
   notify: (s: string) => void
 }) {
-  const { products, inventory, settings, categories, addCategory, addProduct, getProductTotalStock } =
-    useStore()
+  const {
+    products,
+    inventory,
+    settings,
+    categories,
+    addCategory,
+    addProduct,
+    updateProduct,
+    deleteProduct,
+    locations,
+    getProductTotalStock,
+  } = useStore()
   const [category, setCategory] = useState("All")
   const [size, setSize] = useState("All")
-  const [selectedId, setSelectedId] = useState(products[0]?.id || "")
+  const [selectedId, setSelectedId] = useState<string | null>(
+    products[0]?.id || null,
+  )
+  const [color, setColor] = useState("All")
+  const [priceLimit, setPriceLimit] = useState<number | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const palette = [
+    { name: "Black", hex: "#111111", terms: ["black", "charcoal", "espresso"] },
+    {
+      name: "White",
+      hex: "#f8f8f6",
+      terms: ["white", "chalk", "ivory", "cream"],
+    },
+    {
+      name: "Blue",
+      hex: "#3c3b6e",
+      terms: ["blue", "indigo", "slate", "gray", "navy"],
+    },
+    { name: "Green", hex: "#006b47", terms: ["green", "emerald", "sage"] },
+    {
+      name: "Tan",
+      hex: "#db7800",
+      terms: ["tan", "camel", "chestnut", "suede", "orange"],
+    },
+  ]
+  const selectedColor = palette.find((item) => item.name === color)
+  const maximumPrice = Math.max(
+    2000,
+    ...products.map((product) => Math.ceil(product.price)),
+  )
+  const minimumPrice = Math.min(
+    100,
+    ...products.map((product) => Math.floor(product.price)),
+  )
+  const effectivePriceLimit = Math.min(priceLimit ?? maximumPrice, maximumPrice)
   const [adding, setAdding] = useState(false)
   const [newName, setNewName] = useState("")
   const [newCategory, setNewCategory] = useState("Outerwear")
@@ -694,10 +740,19 @@ function Products({
     (p) =>
       (category === "All" || p.category === category) &&
       (size === "All" || p.sizes.includes(size)) &&
-      p.name.toLowerCase().includes(search.toLowerCase()),
+      (!selectedColor ||
+        p.colors.some((variant) =>
+          selectedColor.terms.some((term) =>
+            variant.toLowerCase().includes(term),
+          ),
+        )) &&
+      p.price <= effectivePriceLimit &&
+      `${p.name} ${p.skuPrefix}`.toLowerCase().includes(search.toLowerCase()),
   )
   const activeProduct =
-    products.find((p) => p.id === selectedId) || visible[0] || products[0]
+    selectedId === null
+      ? undefined
+      : visible.find((product) => product.id === selectedId) || visible[0]
 
   const handleAdd = (e: FormEvent) => {
     e.preventDefault()
@@ -728,21 +783,48 @@ function Products({
       <aside className="space-y-5 text-[10px]">
         <div>
           <p className="label">CATEGORY</p>
-          <select className="input mb-2" aria-label="Product category" value={category} onChange={e => setCategory(e.target.value)}>
+          <select
+            className="input mb-2"
+            aria-label="Product category"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          >
             <option value="All">All Categories</option>
-            {[...new Set([...categories, ...products.map(p => p.category)])].map(c => <option key={c}>{c}</option>)}
+            {[
+              ...new Set([...categories, ...products.map((p) => p.category)]),
+            ].map((c) => (
+              <option key={c}>{c}</option>
+            ))}
           </select>
-          <form className="flex gap-1 mb-3" onSubmit={e => {
-            e.preventDefault()
-            const form = e.currentTarget
-            const name = String(new FormData(form).get("category") || "").trim()
-            if (name) { addCategory(name); form.reset() }
-          }}>
-            <input className="input min-w-0" name="category" aria-label="New category" placeholder="New category" required maxLength={60} />
+          <form
+            className="flex gap-1 mb-3"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const form = e.currentTarget
+              const name = String(
+                new FormData(form).get("category") || "",
+              ).trim()
+              if (name) {
+                addCategory(name)
+                form.reset()
+              }
+            }}
+          >
+            <input
+              className="input min-w-0"
+              name="category"
+              aria-label="New category"
+              placeholder="New category"
+              required
+              maxLength={60}
+            />
             <button className="secondary">Add</button>
           </form>
           <div className="flex flex-wrap gap-1">
-            {["All", ...new Set([...categories, ...products.map(p => p.category)])].map((c) => (
+            {[
+              "All",
+              ...new Set([...categories, ...products.map((p) => p.category)]),
+            ].map((c) => (
               <button
                 type="button"
                 onClick={() => setCategory(c)}
@@ -768,6 +850,73 @@ function Products({
             </label>
           ))}
         </div>
+        <div>
+          <p className="label">COLOR PALETTE</p>
+          <div
+            className="flex flex-wrap gap-2"
+            role="group"
+            aria-label="Color palette"
+          >
+            <button
+              type="button"
+              aria-label="All colors"
+              aria-pressed={color === "All"}
+              className={`grid size-6 place-items-center rounded-full border border-[#111] bg-white ${
+                color === "All" ? "ring-2 ring-[#111] ring-offset-2" : ""
+              }`}
+              onClick={() => setColor("All")}
+            >
+              All
+            </button>
+            {palette.map((item) => (
+              <button
+                type="button"
+                key={item.name}
+                aria-label={`${item.name} colors`}
+                title={item.name}
+                aria-pressed={color === item.name}
+                className={`size-6 rounded-full border border-[#111] ${
+                  color === item.name ? "ring-2 ring-[#111] ring-offset-2" : ""
+                }`}
+                style={{ backgroundColor: item.hex }}
+                onClick={() => setColor(item.name)}
+              />
+            ))}
+          </div>
+        </div>
+        <div>
+          <label className="label block" htmlFor="catalog-price">
+            PRICE RANGE
+          </label>
+          <input
+            id="catalog-price"
+            className="w-full accent-[#006b47]"
+            type="range"
+            min={minimumPrice}
+            max={maximumPrice}
+            step="1"
+            value={effectivePriceLimit}
+            onChange={(event) => setPriceLimit(Number(event.target.value))}
+          />
+          <div className="mt-1 flex justify-between">
+            <span>{formatMoney(minimumPrice, settings.currencySymbol)}</span>
+            <span>
+              Up to {formatMoney(effectivePriceLimit, settings.currencySymbol)}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            setCategory("All")
+            setSize("All")
+            setColor("All")
+            setPriceLimit(null)
+          }}
+        >
+          Reset filters
+        </button>
       </aside>
       <section>
         <div className="mb-4 flex items-center justify-between">
@@ -807,7 +956,9 @@ function Products({
                   value={newCategory}
                   onChange={(e) => setNewCategory(e.target.value)}
                 >
-                  {categories.map(c => <option key={c}>{c}</option>)}
+                  {categories.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
                 </select>
               </Field>
               <Field label={`PRICE (${settings.currencySymbol})`}>
@@ -847,12 +998,21 @@ function Products({
         <div className="grid gap-3 md:grid-cols-3">
           {visible.map((p) => {
             const totalStock = getProductTotalStock(p.id)
-            const stockLabel = totalStock <= 0 ? "Out of Stock" : totalStock < 20 ? "Low Stock" : "In Stock"
+            const stockLabel =
+              totalStock <= 0
+                ? "Out of Stock"
+                : totalStock < 20
+                  ? "Low Stock"
+                  : "In Stock"
             return (
               <button
                 type="button"
                 key={p.id}
-                onClick={() => setSelectedId(p.id)}
+                onClick={() => {
+                  setSelectedId(p.id)
+                  setEditingId(null)
+                  setDeletingId(null)
+                }}
                 className={`card p-2 text-left ${
                   activeProduct?.id === p.id ? "ring-2 ring-[#006b47]" : ""
                 }`}
@@ -882,26 +1042,125 @@ function Products({
           })}
         </div>
 
+        {!visible.length && (
+          <Card className="mt-4">
+            <p>No products match these filters.</p>
+          </Card>
+        )}
         {activeProduct && (
           <Card className="mt-4">
-            <div className="flex justify-between">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-sm font-semibold">
                   Active Product Details: {activeProduct.name}
                 </h2>
                 <p className="text-[9px] text-[#888]">
-                  SKU Prefix: {activeProduct.skuPrefix} · {activeProduct.material}
+                  {activeProduct.category} ·{" "}
+                  {activeProduct.sizes.length * activeProduct.colors.length}{" "}
+                  variants · Sizes {activeProduct.sizes.join(", ")} ·{" "}
+                  {getProductTotalStock(activeProduct.id)} units
                 </p>
               </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    setEditingId(activeProduct.id)
+                    setDeletingId(null)
+                  }}
+                >
+                  Edit Product
+                </button>
+                <button
+                  type="button"
+                  className="secondary border-red-200 text-red-600"
+                  onClick={() => {
+                    setDeletingId(activeProduct.id)
+                    setEditingId(null)
+                  }}
+                >
+                  Delete
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-label="Close product details"
+                  onClick={() => {
+                    setSelectedId(null)
+                    setEditingId(null)
+                    setDeletingId(null)
+                  }}
+                >
+                  ×
+                </button>
+              </div>
             </div>
+            {editingId === activeProduct.id && (
+              <ProductEditor
+                key={activeProduct.id}
+                product={activeProduct}
+                categories={categories}
+                currencySymbol={settings.currencySymbol}
+                inventory={inventory.filter(
+                  (item) => item.productId === activeProduct.id,
+                )}
+                warehouses={locations.map((location) => location.name)}
+                onCancel={() => setEditingId(null)}
+                onSave={(patch, stockChanges) => {
+                  updateProduct(activeProduct.id, patch, stockChanges)
+                  setEditingId(null)
+                  notify("Product updated.")
+                }}
+              />
+            )}
+            {deletingId === activeProduct.id && (
+              <div
+                role="alertdialog"
+                aria-labelledby="delete-product-title"
+                className="my-4 rounded-lg border border-red-200 p-4"
+              >
+                <h3 id="delete-product-title" className="font-semibold">
+                  Delete {activeProduct.name}?
+                </h3>
+                <p className="my-2">
+                  This removes the product, its inventory entries, and items in
+                  shopping bags. Saved order and purchase history is retained.
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    className="primary bg-red-700"
+                    onClick={() => {
+                      if (!deleteProduct(activeProduct.id))
+                        return notify(
+                          "Receive outstanding purchase orders for this product before deleting it.",
+                        )
+                      setSelectedId(null)
+                      setDeletingId(null)
+                      notify("Product deleted.")
+                    }}
+                  >
+                    Confirm delete
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => setDeletingId(null)}
+                  >
+                    Cancel deletion
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="mt-3 grid gap-4 sm:grid-cols-[130px_1fr]">
               <img
-                src={`${ASSETS_BASE}/${activeProduct.detailImage || activeProduct.image}`}
+                src={`${ASSETS_BASE}/${activeProduct.image}`}
                 className="h-[100px] w-full rounded-md object-cover"
                 alt={activeProduct.name}
               />
-              <div>
-                <p className="label">VARIANT MATRIX & LIVE STOCK LEVELS</p>
+              <div className="min-w-0 overflow-x-auto">
+                <p className="label">VARIANT MATRIX & STOCK LEVELS</p>
                 <table className="data-table">
                   <thead>
                     <tr>
@@ -918,15 +1177,23 @@ function Products({
                           <b>{s}</b>
                         </td>
                         {activeProduct.colors.map((col) => {
-                          const match = inventory.find(
-                            (inv) =>
-                              inv.productId === activeProduct.id &&
-                              inv.size === s &&
-                              inv.color === col,
+                          const variants = inventory.filter(
+                            (item) =>
+                              item.productId === activeProduct.id &&
+                              item.size === s &&
+                              item.color === col,
+                          )
+                          const quantity = variants.reduce(
+                            (total, item) => total + item.qty,
+                            0,
                           )
                           return (
                             <td key={col}>
-                              {match ? `${match.qty} in stock` : "Made-to-order"}
+                              {variants.length
+                                ? quantity > 0
+                                  ? `${quantity} in stock`
+                                  : "Out of stock"
+                                : "Not tracked"}
                             </td>
                           )
                         })}

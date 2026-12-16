@@ -144,3 +144,11 @@ export interface PurchaseOrder {
   createdAt: string
   receivedAt?: string
 }
+
+
+export interface VariantStockChange {
+  size: string
+  color: string
+  warehouse: string
+  qty: number
+}
