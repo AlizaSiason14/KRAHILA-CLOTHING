@@ -853,7 +853,7 @@ function Products({
         <div>
           <p className="label">COLOR PALETTE</p>
           <div
-            className="flex flex-wrap gap-2"
+            className="flex flex-wrap gap-1"
             role="group"
             aria-label="Color palette"
           >
