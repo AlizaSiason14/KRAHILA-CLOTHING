@@ -1,3 +1,5 @@
+import { ProductGallery } from "./ProductGallery"
+import { AddProductModal } from "./AddProductModal"
 import { ProductEditor } from "./ProductEditor"
 import { Suppliers, Transactions } from "./Operations"
 import { FormEvent, useState } from "react"
@@ -5,6 +7,7 @@ import {
   ASSETS_BASE,
   formatMoney,
   getStockStatus,
+  getImageUrl,
   useStore,
 } from "../store"
 import { AdminPage, Order, OrderItem, OrderStatus } from "../types"
@@ -730,17 +733,13 @@ function Products({
   )
   const effectivePriceLimit = Math.min(priceLimit ?? maximumPrice, maximumPrice)
   const [adding, setAdding] = useState(false)
-  const [newName, setNewName] = useState("")
-  const [newCategory, setNewCategory] = useState("Outerwear")
-  const [newPrice, setNewPrice] = useState("750")
-  const [newQty, setNewQty] = useState("25")
-  const [newMaterial, setNewMaterial] = useState("100% Organic Cotton")
 
   const visible = products.filter(
     (p) =>
       (category === "All" || p.category === category) &&
       (size === "All" || p.sizes.includes(size)) &&
       (!selectedColor ||
+        p.colorHex === selectedColor.hex ||
         p.colors.some((variant) =>
           selectedColor.terms.some((term) =>
             variant.toLowerCase().includes(term),
@@ -753,30 +752,6 @@ function Products({
     selectedId === null
       ? undefined
       : visible.find((product) => product.id === selectedId) || visible[0]
-
-  const handleAdd = (e: FormEvent) => {
-    e.preventDefault()
-    if (!newName.trim()) return notify("Enter a product name.")
-    addProduct(
-      {
-        skuPrefix: `TL-${newCategory.slice(0, 2).toUpperCase()}`,
-        name: newName.trim(),
-        category: newCategory,
-        price: Math.max(50, Number(newPrice) || 500),
-        description: "Tailored Krahila Clothing Line seasonal release.",
-        material: newMaterial,
-        image: "b3cb1.png",
-        sizes: ["XS", "S", "M", "L"],
-        colors: ["Emerald Green", "Slate Gray"],
-        badge: "New Arrival",
-      },
-      Math.max(1, Number(newQty) || 20),
-      "Talisay Commercial Center (Unit 201)",
-    )
-    notify(`${newName.trim()} added to catalog & storefront!`)
-    setNewName("")
-    setAdding(false)
-  }
 
   return (
     <div className="grid gap-4 lg:grid-cols-[170px_1fr]">
@@ -927,72 +902,36 @@ function Products({
           <button
             type="button"
             className="primary"
-            onClick={() => setAdding(!adding)}
+            onClick={() => setAdding(true)}
           >
-            {adding ? "Cancel" : "＋ Add Product"}
+            ＋ Add Product
           </button>
         </div>
 
         {adding && (
-          <Card className="mb-4 border-[#006b47]">
-            <h2 className="mb-3 text-xs font-semibold">
-              Add New Catalog Product (Syncs to Customer Storefront)
-            </h2>
-            <form
-              onSubmit={handleAdd}
-              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
-            >
-              <Field label="PRODUCT NAME">
-                <input
-                  className="input"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="e.g. Linen Atelier Blazer"
-                />
-              </Field>
-              <Field label="CATEGORY">
-                <select
-                  className="input"
-                  value={newCategory}
-                  onChange={(e) => setNewCategory(e.target.value)}
-                >
-                  {categories.map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={`PRICE (${settings.currencySymbol})`}>
-                <input
-                  className="input"
-                  type="number"
-                  value={newPrice}
-                  onChange={(e) => setNewPrice(e.target.value)}
-                />
-              </Field>
-              <Field label="INITIAL STOCK">
-                <input
-                  className="input"
-                  type="number"
-                  value={newQty}
-                  onChange={(e) => setNewQty(e.target.value)}
-                />
-              </Field>
-              <div className="sm:col-span-2 lg:col-span-3">
-                <Field label="MATERIAL">
-                  <input
-                    className="input"
-                    value={newMaterial}
-                    onChange={(e) => setNewMaterial(e.target.value)}
-                  />
-                </Field>
-              </div>
-              <div className="flex items-end pb-4">
-                <button type="submit" className="primary w-full">
-                  Publish Product
-                </button>
-              </div>
-            </form>
-          </Card>
+          <AddProductModal
+            categories={[
+              ...new Set([
+                ...categories,
+                ...products.map((product) => product.category),
+              ]),
+            ]}
+            currencySymbol={settings.currencySymbol}
+            onClose={() => setAdding(false)}
+            onAdd={(product, stock) => {
+              const id = addProduct(
+                product,
+                stock,
+                locations[0]?.name || "Talisay Commercial Center (Unit 201)",
+              )
+              setCategory("All")
+              setSize("All")
+              setColor("All")
+              setPriceLimit(null)
+              setSelectedId(id)
+              notify(`${product.name} added to the catalog.`)
+            }}
+          />
         )}
 
         <div className="grid gap-3 md:grid-cols-3">
@@ -1018,7 +957,7 @@ function Products({
                 }`}
               >
                 <img
-                  src={`${ASSETS_BASE}/${p.image}`}
+                  src={getImageUrl(p.image)}
                   className="h-[165px] w-full rounded-lg object-cover"
                   alt={p.name}
                 />
@@ -1154,10 +1093,10 @@ function Products({
               </div>
             )}
             <div className="mt-3 grid gap-4 sm:grid-cols-[130px_1fr]">
-              <img
-                src={`${ASSETS_BASE}/${activeProduct.image}`}
-                className="h-[100px] w-full rounded-md object-cover"
-                alt={activeProduct.name}
+              <ProductGallery
+                key={activeProduct.id}
+                product={activeProduct}
+                imageClassName="h-[100px] w-full rounded-md object-cover"
               />
               <div className="min-w-0 overflow-x-auto">
                 <p className="label">VARIANT MATRIX & STOCK LEVELS</p>
@@ -1323,7 +1262,7 @@ function Inventory({
                     <td>
                       <span className="flex min-w-40 items-center gap-2">
                         <img
-                          src={`${ASSETS_BASE}/${r.image}`}
+                          src={getImageUrl(r.image)}
                           className="size-6 rounded object-cover"
                           alt=""
                         />
@@ -1686,7 +1625,7 @@ function Sales({
             {basket.map((it, idx) => (
               <div key={`${it.sku}-${idx}`} className="flex items-center gap-2">
                 <img
-                  src={`${ASSETS_BASE}/${it.image}`}
+                  src={getImageUrl(it.image)}
                   className="size-8 rounded object-cover"
                   alt=""
                 />

@@ -27,6 +27,8 @@ export interface Product {
   description: string
   material: string
   image: string
+  images?: string[]
+  colorHex?: string
   detailImage?: string
   sizes: string[]
   colors: string[]

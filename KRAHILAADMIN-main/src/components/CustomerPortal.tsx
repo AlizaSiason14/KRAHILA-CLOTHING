@@ -1,5 +1,6 @@
+import { ProductGallery } from "./ProductGallery"
 import { FormEvent, useState } from "react"
-import { ASSETS_BASE, formatMoney, useStore } from "../store"
+import { ASSETS_BASE, getImageUrl, formatMoney, useStore } from "../store"
 import { CustomerPage, Order, Product } from "../types"
 import { Card, Field, Pair, Pill } from "./ui"
 
@@ -437,7 +438,7 @@ function StorefrontView({
                       className="relative block w-full overflow-hidden rounded-lg text-left"
                     >
                       <img
-                        src={`${ASSETS_BASE}/${p.image}`}
+                        src={getImageUrl(p.image)}
                         className="h-[190px] w-full rounded-lg object-cover transition duration-300 hover:scale-[1.02]"
                         alt={p.name}
                       />
@@ -557,15 +558,11 @@ function ProductDetailView({
       <Card className="p-5 md:p-7">
         <div className="grid gap-6 md:grid-cols-2">
           <div className="space-y-3">
-            <img
-              src={`${ASSETS_BASE}/${product.image}`}
-              className="h-[340px] w-full rounded-xl object-cover"
-              alt={product.name}
-            />
+            <ProductGallery key={product.id} product={product} imageClassName="h-[340px] w-full rounded-xl object-cover" />
             {product.detailImage && (
               <div className="flex items-center gap-3 rounded-lg border border-[#e2e2df] p-2">
                 <img
-                  src={`${ASSETS_BASE}/${product.detailImage}`}
+                  src={getImageUrl(product.detailImage)}
                   className="size-14 rounded object-cover"
                   alt="Textile detail"
                 />
@@ -794,7 +791,7 @@ function CartCheckoutView({
               className="flex items-center gap-3 py-3"
             >
               <img
-                src={`${ASSETS_BASE}/${item.image}`}
+                src={getImageUrl(item.image)}
                 className="size-16 rounded-lg object-cover"
                 alt={item.name}
               />
@@ -1028,7 +1025,7 @@ function CustomerOrdersView({
                         className="flex items-center gap-2.5"
                       >
                         <img
-                          src={`${ASSETS_BASE}/${it.image}`}
+                          src={getImageUrl(it.image)}
                           className="size-10 rounded object-cover"
                           alt=""
                         />

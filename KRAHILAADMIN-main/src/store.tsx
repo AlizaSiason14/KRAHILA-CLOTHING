@@ -19,6 +19,10 @@ import {
 } from "./types"
 
 export const ASSETS_BASE = "/assets"
+
+export function getImageUrl(image: string): string {
+  return /^(data:image\/|https?:\/\/|blob:|\/)/.test(image) ? image : `${ASSETS_BASE}/${image}`
+}
 const STORAGE_KEY = "krahila_enterprise_store_v1"
 
 function generateUuid(): string {
@@ -463,7 +467,7 @@ interface StoreContextValue extends PersistedState {
     product: Omit<Product, "id">,
     initialQty: number,
     warehouse: string,
-  ) => void
+  ) => string
   updateProduct: (id: string, patch: Pick<Product, "name" | "category" | "price" | "material" | "description">, stockChanges: VariantStockChange[]) => void
   deleteProduct: (id: string) => boolean
   restockInventory: (sku: string, addQty: number) => void
@@ -928,27 +932,49 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     initialQty: number,
     warehouse: string,
   ) => {
-    const id = `prod-${Date.now()}`
-    const newProd: Product = { ...product, id }
-    const defaultSize = product.sizes[0] || "M"
-    const defaultColor = product.colors[0] || "Black"
-    const sku = `${product.skuPrefix}-${defaultColor.slice(0, 2).toUpperCase()}-${defaultSize}`
-    const newInv: InventoryItem = {
-      sku,
-      productId: id,
-      productName: product.name,
-      size: defaultSize,
-      color: defaultColor,
-      warehouse,
-      qty: initialQty,
-      reorderLevel: 15,
-      image: product.image,
+    if (
+      !product.name.trim() ||
+      !product.sizes.length ||
+      !product.colors.length ||
+      !Number.isFinite(product.price) ||
+      product.price < 0 ||
+      !Number.isSafeInteger(initialQty) ||
+      initialQty < 0
+    ) {
+      throw new Error("Enter valid product details and stock quantities.")
     }
-    setState((s) => ({
-      ...s,
-      products: [newProd, ...s.products],
-      inventory: [newInv, ...s.inventory],
-    }))
+    const id = `prod-${generateUuid()}`
+    const newProduct: Product = { ...product, id }
+    const newInventory = product.sizes.flatMap((size, sizeIndex) =>
+      product.colors.map((color, colorIndex) => ({
+        sku: `${product.skuPrefix}-${id.slice(-8)}-${sizeIndex + 1}-${colorIndex + 1}`,
+        productId: id,
+        productName: product.name,
+        size,
+        color,
+        warehouse,
+        qty: initialQty,
+        reorderLevel: 15,
+        image: product.image,
+      })),
+    )
+    const nextState = {
+      ...state,
+      products: [newProduct, ...state.products],
+      inventory: [...newInventory, ...state.inventory],
+    }
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ ...nextState, orders: [] }),
+      )
+    } catch {
+      throw new Error(
+        "Browser storage is full or unavailable. Remove some pictures and try again.",
+      )
+    }
+    setState(nextState)
+    return id
   }
 
   const updateProduct: StoreContextValue["updateProduct"] = (
