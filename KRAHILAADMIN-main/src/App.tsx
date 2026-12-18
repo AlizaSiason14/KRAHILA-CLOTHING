@@ -1,4 +1,5 @@
-import { useState } from "react"
+import { useCallback, useState } from "react"
+import { AdminInactivity } from "./components/AdminInactivity"
 import { AdminPortal } from "./components/AdminPortal"
 import { CustomerPortal } from "./components/CustomerPortal"
 import { StoreProvider } from "./store"
@@ -8,13 +9,14 @@ function App() {
   const [mode, setMode] = useState<PortalMode>("admin")
   const [toast, setToast] = useState("")
 
-  const notify = (message: string) => {
+  const notify = useCallback((message: string) => {
     setToast(message)
     window.setTimeout(() => setToast(""), 2600)
-  }
+  }, [])
 
   return (
     <StoreProvider>
+      <AdminInactivity notify={notify} />
       {mode === "customer" ? (
         <CustomerPortal
           notify={notify}
