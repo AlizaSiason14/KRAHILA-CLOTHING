@@ -1,3 +1,4 @@
+import { CustomerSession } from "@/components/CustomerSession"
 import React from "react"
 import type { Metadata } from "next"
 import Script from "next/script"
@@ -65,6 +66,7 @@ export default function RootLayout({
             Skip to content
           </a>
         )}
+        <CustomerSession />
         <div id="root" tabIndex={-1}>
           {children}
         </div>
