@@ -1,3 +1,4 @@
+import { AdminLoading } from "./AdminLoading"
 import { ProductGallery } from "./ProductGallery"
 import { AddProductModal } from "./AddProductModal"
 import { ProductEditor } from "./ProductEditor"
@@ -54,13 +55,21 @@ export function AdminPortal({
     ordersError,
     ordersLoading,
     ordersSaving,
+    catalogLoading,
   } = useStore()
   const [loggedIn, setLoggedIn] = useState(false)
+  const [checkingSession, setCheckingSession] = useState(true)
   useEffect(() => {
     let mounted = true
     async function checkSession() {
-      const { data } = await supabase.auth.getUser()
-      if (mounted) setLoggedIn(data.user?.app_metadata?.role === "admin")
+      try {
+        const { data } = await supabase.auth.getUser()
+        if (mounted) setLoggedIn(data.user?.app_metadata?.role === "admin")
+      } catch {
+        if (mounted) setLoggedIn(false)
+      } finally {
+        if (mounted) setCheckingSession(false)
+      }
     }
     void checkSession()
     const { data } = supabase.auth.onAuthStateChange(() => {
@@ -96,6 +105,9 @@ export function AdminPortal({
     (item) => item.qty <= item.reorderLevel,
   ).length
   const pendingOrdersCount = orders.filter((o) => o.status === "Pending").length
+
+  if (checkingSession) return <AdminLoading />
+  if (loggedIn && catalogLoading) return <AdminLoading dashboard />
 
   if (!loggedIn) {
     return (
