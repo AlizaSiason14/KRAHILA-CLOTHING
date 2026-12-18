@@ -18,7 +18,10 @@ export function ProductEditor({
   currencySymbol: string
   inventory: InventoryItem[]
   warehouses: string[]
-  onSave: (patch: ProductPatch, stockChanges: VariantStockChange[]) => void
+  onSave: (
+    patch: ProductPatch,
+    stockChanges: VariantStockChange[],
+  ) => Promise<void>
   onCancel: () => void
 }) {
   const [name, setName] = useState(product.name)
@@ -34,9 +37,11 @@ export function ProductEditor({
   )
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const [error, setError] = useState("")
+  const [saving, setSaving] = useState(false)
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault()
+    if (saving) return
     const amount = Number(price)
     if (
       !name.trim() ||
@@ -62,16 +67,25 @@ export function ProductEditor({
       setError("Stock quantities must be nonnegative whole numbers.")
       return
     }
-    onSave(
-      {
-        name: name.trim(),
-        category,
-        price: Math.round(amount * 100) / 100,
-        material: material.trim(),
-        description: description.trim(),
-      },
-      stockChanges,
-    )
+    setSaving(true)
+    try {
+      await onSave(
+        {
+          name: name.trim(),
+          category,
+          price: Math.round(amount * 100) / 100,
+          material: material.trim(),
+          description: description.trim(),
+        },
+        stockChanges,
+      )
+    } catch (error) {
+      setError(
+        error instanceof Error ? error.message : "Unable to save product",
+      )
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -205,7 +219,7 @@ export function ProductEditor({
         </p>
       )}
       <div className="flex gap-2">
-        <button className="primary" type="submit">
+        <button className="primary" type="submit" disabled={saving}>
           Save product
         </button>
         <button className="secondary" type="button" onClick={onCancel}>

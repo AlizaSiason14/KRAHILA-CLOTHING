@@ -48,7 +48,7 @@ export function AddProductModal({
   categories: string[]
   currencySymbol: string
   onClose: () => void
-  onAdd: (product: Omit<Product, "id">, stockPerSize: number) => void
+  onAdd: (product: Omit<Product, "id">, stockPerSize: number) => Promise<void>
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
@@ -104,7 +104,7 @@ export function AddProductModal({
     }
   }
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault()
     if (processingRef.current) return
     const amount = Number(price)
@@ -131,8 +131,10 @@ export function AddProductModal({
       setError("Enter a color using six hexadecimal digits, such as #006B47.")
       return
     }
+    processingRef.current = true
+    setProcessing(true)
     try {
-      onAdd(
+      await onAdd(
         {
           name: name.trim(),
           category,
@@ -155,6 +157,9 @@ export function AddProductModal({
           ? failure.message
           : "Unable to save the product.",
       )
+    } finally {
+      processingRef.current = false
+      setProcessing(false)
     }
   }
 

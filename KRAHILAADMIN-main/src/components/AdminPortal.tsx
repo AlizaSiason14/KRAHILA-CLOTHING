@@ -13,7 +13,7 @@ import {
 import { AdminPage, Order, OrderItem, OrderStatus } from "../types"
 import { Bar, Card, Field, Kpi, OrderTable, Pair, Pill, Toggle } from "./ui"
 
-const nav: { page: AdminPage; icon: string }[] = [
+const nav: { page: AdminPage icon: string }[] = [
   { page: "Dashboard", icon: "6c0c0.svg" },
   { page: "Products", icon: "227e3.svg" },
   { page: "Inventory", icon: "f14a9.svg" },
@@ -46,7 +46,14 @@ export function AdminPortal({
   notify: (msg: string) => void
   onSwitchToCustomer: () => void
 }) {
-  const { settings, inventory, orders, ordersError, ordersLoading, ordersSaving } = useStore()
+  const {
+    settings,
+    inventory,
+    orders,
+    ordersError,
+    ordersLoading,
+    ordersSaving,
+  } = useStore()
   const [loggedIn, setLoggedIn] = useState(false)
   const [role, setRole] = useState("Admin")
   const [page, setPage] = useState<AdminPage>("Dashboard")
@@ -93,7 +100,11 @@ export function AdminPortal({
           </div>
           <div className="flex items-center gap-2.5">
             <label className="hidden h-[26px] w-[228px] items-center gap-2 rounded-md border border-[#e2e2df] px-2.5 sm:flex">
-              <img src={`${ASSETS_BASE}/39b41.svg`} className="size-3.5" alt="" />
+              <img
+                src={`${ASSETS_BASE}/39b41.svg`}
+                className="size-3.5"
+                alt=""
+              />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -141,10 +152,12 @@ export function AdminPortal({
             <div className="absolute right-14 top-12 z-40 w-64 rounded-xl border border-[#e2e2df] bg-white p-3 text-xs shadow-xl">
               <b>Notifications</b>
               <p className="mt-2 border-t border-[#e2e2df] pt-2">
-                {lowStockCount} inventory SKU{lowStockCount === 1 ? "" : "s"} below reorder level.
+                {lowStockCount} inventory SKU{lowStockCount === 1 ? "" : "s"}{" "}
+                below reorder level.
               </p>
               <p className="mt-2">
-                {pendingOrdersCount} pending online order{pendingOrdersCount === 1 ? "" : "s"} awaiting fulfillment.
+                {pendingOrdersCount} pending online order
+                {pendingOrdersCount === 1 ? "" : "s"} awaiting fulfillment.
               </p>
             </div>
           )}
@@ -201,8 +214,16 @@ export function AdminPortal({
         </div>
 
         <div className="p-4 md:p-6">
-          {ordersError && <p role="alert" className="card mb-4 text-red-700">Supabase transactions · {ordersError}</p>}
-          {(ordersLoading || ordersSaving) && <p role="status" className="mb-3 text-xs">Syncing transactions with Supabase…</p>}
+          {ordersError && (
+            <p role="alert" className="card mb-4 text-red-700">
+              Supabase transactions · {ordersError}
+            </p>
+          )}
+          {(ordersLoading || ordersSaving) && (
+            <p role="status" className="mb-3 text-xs">
+              Syncing transactions with Supabase…
+            </p>
+          )}
           {page === "Dashboard" && (
             <Dashboard search={search} setPage={setPage} />
           )}
@@ -364,9 +385,7 @@ function Sidebar({
         <div className="grid size-5 place-items-center rounded-[3px] bg-[#111] text-[10px] font-bold text-white">
           K
         </div>
-        <div className="text-[12px] font-bold leading-[14px]">
-          {brandName}
-        </div>
+        <div className="text-[12px] font-bold leading-[14px]">{brandName}</div>
       </div>
       <nav className="flex-1 px-4">
         {nav.map((item) => (
@@ -378,7 +397,11 @@ function Sidebar({
               page === item.page ? "bg-[#f2f2f1] font-semibold" : "text-[#444]"
             }`}
           >
-            <img src={`${ASSETS_BASE}/${item.icon}`} className="size-4" alt="" />
+            <img
+              src={`${ASSETS_BASE}/${item.icon}`}
+              className="size-4"
+              alt=""
+            />
             {item.page}
             {page === item.page && (
               <span className="absolute right-2 h-3 w-[3px] rounded bg-[#00704a]" />
@@ -425,9 +448,7 @@ function Dashboard({
     0,
   )
   const avgDailyRevenue = Math.round(totalRevenue / 30)
-  const lowStockCount = inventory.filter(
-    (i) => i.qty <= i.reorderLevel,
-  ).length
+  const lowStockCount = inventory.filter((i) => i.qty <= i.reorderLevel).length
 
   const categoryMap = new Map(products.map((p) => [p.id, p.category]))
   const categoryColors: Record<string, string> = {
@@ -446,7 +467,8 @@ function Dashboard({
   for (const order of activeOrders) {
     for (const item of order.items) {
       const cat = categoryMap.get(item.productId) || "Outerwear"
-      categoryTotals[cat] = (categoryTotals[cat] || 0) + item.qty * item.unitPrice
+      categoryTotals[cat] =
+        (categoryTotals[cat] || 0) + item.qty * item.unitPrice
     }
   }
   const totalCatRev = Object.values(categoryTotals).reduce((a, b) => a + b, 0)
@@ -463,12 +485,16 @@ function Dashboard({
   const maxCatRev = Math.max(...categoryStats.map((c) => c.rev), 1)
   const trendSlots = 7
   const trendX = [8, 90, 170, 250, 330, 415, 495]
-  const bucketTotals = Array.from({ length: trendSlots }, () => ({} as Record<string, number>))
+  const bucketTotals = Array.from(
+    { length: trendSlots },
+    () => ({}) as Record<string, number>,
+  )
   activeOrders.forEach((order, idx) => {
     const slot = idx % trendSlots
     for (const item of order.items) {
       const cat = categoryMap.get(item.productId) || "Outerwear"
-      bucketTotals[slot][cat] = (bucketTotals[slot][cat] || 0) + item.qty * item.unitPrice
+      bucketTotals[slot][cat] =
+        (bucketTotals[slot][cat] || 0) + item.qty * item.unitPrice
     }
   })
   const maxSlotRev = Math.max(
@@ -496,7 +522,10 @@ function Dashboard({
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi
           label="TOTAL REVENUE"
-          value={formatMoney(totalRevenue, settings.currencySymbol).replace(".00", "")}
+          value={formatMoney(totalRevenue, settings.currencySymbol).replace(
+            ".00",
+            "",
+          )}
           tag="+14.2%"
           chart="a9ad3.svg"
         />
@@ -533,7 +562,12 @@ function Dashboard({
             <div className="flex items-center justify-between">
               <b className="text-[13px]">Daily Sales Trend (30 Days)</b>
               <span className="text-[11px] text-[#666]">
-                AVG {formatMoney(avgDailyRevenue, settings.currencySymbol).replace(".00", "")} / DAY
+                AVG{" "}
+                {formatMoney(avgDailyRevenue, settings.currencySymbol).replace(
+                  ".00",
+                  "",
+                )}{" "}
+                / DAY
               </span>
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-4 text-[11px] text-[#333]">
@@ -569,8 +603,11 @@ function Dashboard({
               const pts = trendX.map((x, idx) => {
                 const slotVal = bucketTotals[idx][cat.name] || 0
                 const ratio = maxSlotRev > 0 ? slotVal / maxSlotRev : 0
-                const baseTrend = (cat.rev / maxCatRev) * (0.35 + (idx / (trendSlots - 1)) * 0.65)
-                const combined = slotVal > 0 ? ratio * 0.5 + baseTrend * 0.5 : baseTrend
+                const baseTrend =
+                  (cat.rev / maxCatRev) *
+                  (0.35 + (idx / (trendSlots - 1)) * 0.65)
+                const combined =
+                  slotVal > 0 ? ratio * 0.5 + baseTrend * 0.5 : baseTrend
                 const y = Math.round(125 - Math.min(combined, 1) * 98)
                 return { x, y }
               })
@@ -585,7 +622,12 @@ function Dashboard({
                     strokeLinejoin="round"
                     points={pts.map((p) => `${p.x},${p.y}`).join(" ")}
                   />
-                  <circle cx={lastPt.x} cy={lastPt.y} r="3.5" fill={cat.color} />
+                  <circle
+                    cx={lastPt.x}
+                    cy={lastPt.y}
+                    r="3.5"
+                    fill={cat.color}
+                  />
                   <text
                     x={lastPt.x + 10}
                     y={lastPt.y + 3}
@@ -615,7 +657,12 @@ function Dashboard({
             ))}
           </Card>
           <Card className="flex items-center gap-4">
-            <svg viewBox="0 0 72 72" className="size-[72px] shrink-0" role="img" aria-label="Revenue breakdown">
+            <svg
+              viewBox="0 0 72 72"
+              className="size-[72px] shrink-0"
+              role="img"
+              aria-label="Revenue breakdown"
+            >
               <circle
                 cx="36"
                 cy="36"
@@ -656,7 +703,9 @@ function Dashboard({
       </div>
       <Card>
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-[13px] font-semibold">Recent Orders (Live Sync)</h2>
+          <h2 className="text-[13px] font-semibold">
+            Recent Orders (Live Sync)
+          </h2>
           <button
             type="button"
             onClick={() => setPage("Sales")}
@@ -918,8 +967,8 @@ function Products({
             ]}
             currencySymbol={settings.currencySymbol}
             onClose={() => setAdding(false)}
-            onAdd={(product, stock) => {
-              const id = addProduct(
+            onAdd={async (product, stock) => {
+              const id = await addProduct(
                 product,
                 stock,
                 locations[0]?.name || "Talisay Commercial Center (Unit 201)",
@@ -1046,8 +1095,8 @@ function Products({
                 )}
                 warehouses={locations.map((location) => location.name)}
                 onCancel={() => setEditingId(null)}
-                onSave={(patch, stockChanges) => {
-                  updateProduct(activeProduct.id, patch, stockChanges)
+                onSave={async (patch, stockChanges) => {
+                  await updateProduct(activeProduct.id, patch, stockChanges)
                   setEditingId(null)
                   notify("Product updated.")
                 }}
@@ -1070,14 +1119,22 @@ function Products({
                   <button
                     type="button"
                     className="primary bg-red-700"
-                    onClick={() => {
-                      if (!deleteProduct(activeProduct.id))
-                        return notify(
-                          "Receive outstanding purchase orders for this product before deleting it.",
+                    onClick={async () => {
+                      try {
+                        if (!(await deleteProduct(activeProduct.id)))
+                          return notify(
+                            "Receive outstanding purchase orders for this product before deleting it.",
+                          )
+                        setSelectedId(null)
+                        setDeletingId(null)
+                        notify("Product deleted.")
+                      } catch (error) {
+                        notify(
+                          error instanceof Error
+                            ? error.message
+                            : "Unable to delete product",
                         )
-                      setSelectedId(null)
-                      setDeletingId(null)
-                      notify("Product deleted.")
+                      }
                     }}
                   >
                     Confirm delete
@@ -1272,7 +1329,9 @@ function Inventory({
                     <td>{r.size}</td>
                     <td>{r.color}</td>
                     <td>{r.warehouse}</td>
-                    <td className={r.qty <= r.reorderLevel ? "text-red-600" : ""}>
+                    <td
+                      className={r.qty <= r.reorderLevel ? "text-red-600" : ""}
+                    >
                       <b>{r.qty}</b>
                     </td>
                     <td>{r.reorderLevel}</td>
@@ -1428,7 +1487,9 @@ function Customers({ search }: { search: string }) {
               </div>
             ))
           ) : (
-            <p className="text-[10px] text-[#888]">No recent orders recorded.</p>
+            <p className="text-[10px] text-[#888]">
+              No recent orders recorded.
+            </p>
           )}
         </Card>
       )}
@@ -1518,7 +1579,10 @@ function Sales({
       paymentMethod: pay,
       channel: "POS",
     })
-    if (!created) return notify("Order was not confirmed. Check the Supabase error and refresh before retrying.")
+    if (!created)
+      return notify(
+        "Order was not confirmed. Check the Supabase error and refresh before retrying.",
+      )
     setBasket([])
     setSelectedOrderId(created.id)
     notify(`POS Order ${created.id} placed using ${pay}.`)
@@ -1650,7 +1714,9 @@ function Sales({
           <Pair
             a="Subtotal"
             b={formatMoney(
-              basket.length > 0 ? basketSubtotal : (activeProd?.price || 0) * qty,
+              basket.length > 0
+                ? basketSubtotal
+                : (activeProd?.price || 0) * qty,
               settings.currencySymbol,
             )}
           />
@@ -1726,7 +1792,10 @@ function Sales({
                     type="button"
                     key={st}
                     onClick={async () => {
-                      if (!await updateOrderStatus(activeOrder.id, st)) return notify("Order update failed. Check the Supabase error.")
+                      if (!(await updateOrderStatus(activeOrder.id, st)))
+                        return notify(
+                          "Order update failed. Check the Supabase error.",
+                        )
                       notify(
                         `Order ${activeOrder.id} marked as ${st} (synced to Customer Portal).`,
                       )
@@ -1779,7 +1848,10 @@ function Sales({
                 type="button"
                 className="secondary text-red-600"
                 onClick={async () => {
-                  if (!await updateOrderStatus(activeOrder.id, "Voided")) return notify("Order update failed. Check the Supabase error.")
+                  if (!(await updateOrderStatus(activeOrder.id, "Voided")))
+                    return notify(
+                      "Order update failed. Check the Supabase error.",
+                    )
                   notify(`Order ${activeOrder.id} voided.`)
                 }}
               >
@@ -1789,7 +1861,9 @@ function Sales({
                 type="button"
                 className="primary"
                 onClick={() =>
-                  notify(`Invoice and shipping labels generated for ${activeOrder.id}.`)
+                  notify(
+                    `Invoice and shipping labels generated for ${activeOrder.id}.`,
+                  )
                 }
               >
                 Generate Invoice & Labels
@@ -1849,7 +1923,10 @@ function Reports({ notify }: { notify: (s: string) => void }) {
   }
   const topSizes = ["M", "S", "L", "XL"].map((k) => ({
     label: sizeLabels[k],
-    pct: totalSizeQty > 0 ? Math.round(((sizeCounts[k] || 0) / totalSizeQty) * 100) : 0,
+    pct:
+      totalSizeQty > 0
+        ? Math.round(((sizeCounts[k] || 0) / totalSizeQty) * 100)
+        : 0,
   }))
 
   const voidedCount = filteredOrders.filter((o) => o.status === "Voided").length
@@ -1876,12 +1953,17 @@ function Reports({ notify }: { notify: (s: string) => void }) {
     xCoords
       .map((x, i) => {
         const val = buckets[i] / maxTrend
-        const y = Math.round(145 - Math.min(val * 0.75 + floorBias * (i / (slots - 1)) * 0.25, 1) * 115)
+        const y = Math.round(
+          145 -
+            Math.min(val * 0.75 + floorBias * (i / (slots - 1)) * 0.25, 1) *
+              115,
+        )
         return `${x},${y}`
       })
       .join(" ")
 
-  const filtersCount = (activeRange ? 1 : 0) + (category !== "Sales & Rev Reports" ? 1 : 0) + 1
+  const filtersCount =
+    (activeRange ? 1 : 0) + (category !== "Sales & Rev Reports" ? 1 : 0) + 1
 
   const download = (kind: string) => {
     const csvRows = [
@@ -1921,7 +2003,9 @@ function Reports({ notify }: { notify: (s: string) => void }) {
             key={c}
             onClick={() => setCategory(c)}
             className={`mb-1 w-full rounded-md px-2 py-2 text-left text-[10px] ${
-              category === c ? "border border-[#e2e2df] bg-white font-semibold" : ""
+              category === c
+                ? "border border-[#e2e2df] bg-white font-semibold"
+                : ""
             }`}
           >
             {c}
@@ -1973,7 +2057,8 @@ function Reports({ notify }: { notify: (s: string) => void }) {
             Collection Performance Trends (Sales over Time)
           </h2>
           <p className="text-[9px] text-[#888]">
-            Monitoring revenue streams across {activeOrders.length} active order{activeOrders.length === 1 ? "" : "s"}
+            Monitoring revenue streams across {activeOrders.length} active order
+            {activeOrders.length === 1 ? "" : "s"}
           </p>
           <div className="mt-3 flex items-center gap-4 text-[11px] text-[#333]">
             <span className="flex items-center gap-1.5">
@@ -2042,13 +2127,17 @@ function Reports({ notify }: { notify: (s: string) => void }) {
             <p className="mt-1 text-[9px] text-[#777]">
               {voidedCount === 0
                 ? "No voided or returned orders in range"
-                : `${voidedCount} voided order${voidedCount === 1 ? "" : "s"} out of ${filteredOrders.length}`}
+                : `${voidedCount} voided order${
+                    voidedCount === 1 ? "" : "s"
+                  } out of ${filteredOrders.length}`}
             </p>
             <hr className="my-3 border-[#e2e2df]" />
             <p className="label">MAIN CAUSE</p>
             <p className="text-[10px]">
               <i className="mr-2 inline-block size-1.5 rounded-full bg-red-600" />
-              {voidedCount === 0 ? "No return issues recorded" : "Voided / cancelled order items"}
+              {voidedCount === 0
+                ? "No return issues recorded"
+                : "Voided / cancelled order items"}
             </p>
           </Card>
         </div>
@@ -2209,9 +2298,7 @@ function Settings({ notify }: { notify: (s: string) => void }) {
           <select
             className="input"
             value={settings.currencySymbol}
-            onChange={(e) =>
-              updateSettings({ currencySymbol: e.target.value })
-            }
+            onChange={(e) => updateSettings({ currencySymbol: e.target.value })}
           >
             <option value="₱">PHP (₱) - Philippine Peso</option>
             <option value="$">USD ($) - US Dollar</option>

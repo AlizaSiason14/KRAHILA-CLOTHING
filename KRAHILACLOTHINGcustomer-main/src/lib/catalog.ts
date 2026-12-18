@@ -1,7 +1,10 @@
 export type Product = {
-  id: number
+  id: string | number
   name: string
   audience: 'Female' | 'Male' | 'Teenager' | 'Baby'
+  sizes?: string[]
+  description?: string
+  images?: string[]
   category: string
   price: number
   image: string
