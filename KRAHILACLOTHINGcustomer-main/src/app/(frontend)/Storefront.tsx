@@ -2,7 +2,8 @@
 
 import Image, { type ImageProps } from 'next/image'
 import Link from 'next/link'
-import { products, type Product } from '@/lib/catalog'
+import { type Product } from '@/lib/catalog'
+import { CatalogProvider, useCatalog } from '@/lib/catalog-context'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 
 function StoreImage(props: Omit<ImageProps, 'width' | 'height'>) {
@@ -37,12 +38,12 @@ type CustomerOrder = {
   placed: string
   status: 'Pending' | 'Processing' | 'Shipped' | 'Delivered' | 'Voided'
   total: number
-  items: { productId: number; quantity: number }[]
+  items: { productId: string | number; quantity: number }[]
   arrival: string
   paymentMethod: string
 }
 
-const productColorImages: Record<number, Record<string, string>> = {
+const productColorImages: Record<string, Record<string, string>> = {
   1: { Ivory: '/assets/linen-ivory.jpg', Sand: '/assets/linen-sand.jpg', Sage: '/assets/linen-sage.jpg' },
   2: { Chestnut: '/assets/shearling-chestnut.jpg', Espresso: '/assets/shearling-espresso.jpg', Black: '/assets/shearling-black.jpg' },
   3: { Indigo: '/assets/workwear-indigo.jpg', 'Washed black': '/assets/workwear-washed-black.jpg', Ecru: '/assets/workwear-ecru.jpg' },
@@ -75,13 +76,19 @@ function readStored<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
+  return <CatalogProvider><Storefront /></CatalogProvider>
+}
+
+function Storefront() {
+  const products = useCatalog()
   const [page, setPage] = useState<Page>('home')
   const [depth, setDepth] = useState(0)
-  const [cart, setCart] = useState<Record<number, number>>(() => readStored('krahila-cart', { 1: 1, 3: 1 }))
-  const [wishlist, setWishlist] = useState<number[]>(() => readStored('krahila-wishlist', [1, 2, 3, 4]))
+  const [cart, setCart] = useState<Record<string, number>>(() => readStored('krahila-cart', { 1: 1, 3: 1 }))
+  const [wishlist, setWishlist] = useState<(string | number)[]>(() => readStored('krahila-wishlist', [1, 2, 3, 4]))
   const [orders, setOrders] = useState<CustomerOrder[]>([])
   const [ordersMessage, setOrdersMessage] = useState('')
-  const [selected, setSelected] = useState(products[1])
+  const [selectedId, setSelectedId] = useState(products[0].id)
+  const selected = products.find(product => product.id === selectedId) || products[0]
   const [searchOpen, setSearchOpen] = useState(false)
   const [toast, setToast] = useState('')
 
@@ -89,7 +96,7 @@ export default function App() {
     setToast(message)
     window.setTimeout(() => setToast(''), 2600)
   }
-  const navigate = (next: Page, productId?: number) => {
+  const navigate = (next: Page, productId?: string | number) => {
     setSearchOpen(false)
     window.scrollTo({ top: 0, behavior: 'smooth' })
     if (next === page && (next !== 'product' || productId === undefined || productId === selected.id)) return
@@ -102,12 +109,12 @@ export default function App() {
     else navigate('home')
   }
   useEffect(() => {
-    window.history.replaceState({ ...window.history.state, krahila: true, page: 'home', depth: 0 }, '')
+    if (!window.history.state?.krahila) window.history.replaceState({ ...window.history.state, krahila: true, page: 'home', depth: 0 }, '')
     const onPop = (event: PopStateEvent) => {
-      const state = event.state as { krahila?: boolean; page?: Page; productId?: number; depth?: number } | null
+      const state = event.state as { krahila?: boolean; page?: Page; productId?: string | number; depth?: number } | null
       if (state?.krahila && state.page) {
         const found = state.productId ? products.find((item) => item.id === state.productId) : undefined
-        if (found) setSelected(found)
+        if (found) setSelectedId(found.id)
         setPage(state.page)
         setDepth(state.depth ?? 0)
       } else {
@@ -119,13 +126,13 @@ export default function App() {
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
-  }, [])
+  }, [products])
   const addToCart = (product: Product, quantity = 1) => {
     setCart((current) => ({ ...current, [product.id]: (current[product.id] || 0) + quantity }))
     notify(`${product.name} added to your bag`)
   }
   const openProduct = (product: Product) => {
-    setSelected(product)
+    setSelectedId(product.id)
     navigate('product', product.id)
   }
   const cartCount = Object.values(cart).reduce((total, quantity) => total + quantity, 0)
@@ -164,6 +171,7 @@ export default function App() {
             {page === 'shop' && <Shop openProduct={openProduct} addToCart={addToCart} />}
             {page === 'product' && (
               <ProductDetail
+                key={selected.id + selected.image}
                 product={selected}
                 addToCart={addToCart}
                 isSaved={wishlist.includes(selected.id)}
@@ -243,6 +251,7 @@ function Header({ page, cartCount, wishlistCount, navigate, openSearch }: { page
 }
 
 function Home({ navigate, openProduct, notify }: { navigate: (page: Page) => void; openProduct: (product: Product) => void; notify: (message: string) => void }) {
+  const products = useCatalog()
   return (
     <>
       <section className="hero">
@@ -333,6 +342,7 @@ function ProductCard({ product, openProduct, action }: { product: Product; openP
 }
 
 function Shop({ openProduct, addToCart }: { openProduct: (product: Product) => void; addToCart: (product: Product) => void }) {
+  const products = useCatalog()
   const lowestPrice = Math.min(...products.map((product) => product.price))
   const highestPrice = Math.max(...products.map((product) => product.price))
   const [query, setQuery] = useState('')
@@ -341,6 +351,7 @@ function Shop({ openProduct, addToCart }: { openProduct: (product: Product) => v
   const [sort, setSort] = useState('Featured')
   const [minPrice, setMinPrice] = useState(lowestPrice)
   const [maxPrice, setMaxPrice] = useState(highestPrice)
+  useEffect(() => { setMinPrice(lowestPrice); setMaxPrice(highestPrice) }, [lowestPrice, highestPrice])
   const [selectedColors, setSelectedColors] = useState<string[]>([])
   const [filtersOpen, setFiltersOpen] = useState(false)
   const toggleColor = (name: string) => setSelectedColors((current) => current.includes(name) ? current.filter((item) => item !== name) : [...current, name])
@@ -365,13 +376,13 @@ function Shop({ openProduct, addToCart }: { openProduct: (product: Product) => v
     if (sort === 'Price: Low to high') result = [...result].sort((a, b) => a.price - b.price)
     if (sort === 'Price: High to low') result = [...result].sort((a, b) => b.price - a.price)
     return result
-  }, [query, audience, category, sort, minPrice, maxPrice, selectedColors])
+  }, [products, query, audience, category, sort, minPrice, maxPrice, selectedColors])
   return <>
     <section className="page-intro"><span>Home / Shop / All products</span><b className="eyebrow">The full wardrobe</b><h1>Pieces that move the way you do.</h1><p>Thoughtful proportions, versatile layers, and lasting materials—made to mix, repeat, and make your own.</p></section>
     <section className="catalog section">
       <div className="catalog-toolbar"><label className="search-field"><span>⌕</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search products, categories, or materials" /></label><span>{filtered.length} pieces</span><button className="filter-toggle" onClick={() => setFiltersOpen((open) => !open)}>{filtersOpen ? 'Hide filters' : 'Filters'}</button><select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort products"><option>Featured</option><option>Price: Low to high</option><option>Price: High to low</option></select></div>
       <div className="catalog-layout">
-        <aside className={`filters${filtersOpen ? ' open' : ''}`}><div><b>Filters</b><button onClick={clearFilters}>Clear all</button></div><h3>Category</h3>{['All', 'Female', 'Male', 'Teenager', 'Baby'].map((item) => <label key={item}><input type="radio" name="audience" checked={audience === item} onChange={() => setAudience(item)} /> {item}</label>)}<h3>Product type</h3>{['All', 'Tops', 'Outerwear', 'Dresses', 'Onesies', 'Sets'].map((item) => <label key={item}><input type="radio" name="category" checked={category === item} onChange={() => setCategory(item)} /> {item}</label>)}<div className="price-filter"><h3>Price range</h3><div className="price-values"><span>{money(minPrice)}</span><span>{money(maxPrice)}</span></div><label><span>Minimum price</span><input type="range" min={lowestPrice} max={highestPrice} step="100" value={minPrice} onChange={(e) => setMinPrice(Math.min(Number(e.target.value), maxPrice))} /></label><label><span>Maximum price</span><input type="range" min={lowestPrice} max={highestPrice} step="100" value={maxPrice} onChange={(e) => setMaxPrice(Math.max(Number(e.target.value), minPrice))} /></label></div><h3>Color</h3><div className="swatches">{colorFilters.map((family) => <button key={family.name} className={selectedColors.includes(family.name) ? 'selected' : ''} aria-label={`Filter by ${family.name}`} aria-pressed={selectedColors.includes(family.name)} title={family.name} style={{ background: family.hex }} onClick={() => toggleColor(family.name)} />)}</div></aside>
+        <aside className={`filters${filtersOpen ? ' open' : ''}`}><div><b>Filters</b><button onClick={clearFilters}>Clear all</button></div><h3>Category</h3>{['All', 'Female', 'Male', 'Teenager', 'Baby'].map((item) => <label key={item}><input type="radio" name="audience" checked={audience === item} onChange={() => setAudience(item)} /> {item}</label>)}<h3>Product type</h3>{['All', ...new Set(products.map(product => product.category))].map((item) => <label key={item}><input type="radio" name="category" checked={category === item} onChange={() => setCategory(item)} /> {item}</label>)}<div className="price-filter"><h3>Price range</h3><div className="price-values"><span>{money(minPrice)}</span><span>{money(maxPrice)}</span></div><label><span>Minimum price</span><input type="range" min={lowestPrice} max={highestPrice} step="100" value={minPrice} onChange={(e) => setMinPrice(Math.min(Number(e.target.value), maxPrice))} /></label><label><span>Maximum price</span><input type="range" min={lowestPrice} max={highestPrice} step="100" value={maxPrice} onChange={(e) => setMaxPrice(Math.max(Number(e.target.value), minPrice))} /></label></div><h3>Color</h3><div className="swatches">{colorFilters.map((family) => <button key={family.name} className={selectedColors.includes(family.name) ? 'selected' : ''} aria-label={`Filter by ${family.name}`} aria-pressed={selectedColors.includes(family.name)} title={family.name} style={{ background: family.hex }} onClick={() => toggleColor(family.name)} />)}</div></aside>
         <div className="catalog-results">{filtered.length ? <div className="product-grid shop-grid">{filtered.map((product) => <ProductCard key={product.id} product={product} openProduct={openProduct} action={<button className="quick-add" onClick={() => addToCart(product)}>Quick add</button>} />)}</div> : <div className="empty"><h2>No pieces found</h2><p>Try another search or clear your filters.</p><button className="button primary" onClick={clearFilters}>Clear filters</button></div>}</div>
       </div>
     </section>
@@ -380,7 +391,7 @@ function Shop({ openProduct, addToCart }: { openProduct: (product: Product) => v
 
 function ProductDetail({ product, addToCart, isSaved, toggleSaved }: { product: Product; addToCart: (product: Product, quantity?: number) => void; isSaved: boolean; toggleSaved: () => void }) {
   const colorChoices = product.colors.split(' · ')
-  const availableSizes = product.audience === 'Baby'
+  const availableSizes = product.sizes?.length ? product.sizes : product.audience === 'Baby'
     ? ['0–3M', '3–6M', '6–12M', '12–18M']
     : product.audience === 'Teenager'
       ? ['XS', 'S', 'M', 'L']
@@ -397,12 +408,14 @@ function ProductDetail({ product, addToCart, isSaved, toggleSaved }: { product: 
   const [quantity, setQuantity] = useState(1)
   const [image, setImage] = useState(product.image)
   const colorImage = (item: string) => productColorImages[product.id]?.[item] ?? product.image
-  const imageChoices = colorChoices.map((item) => ({ color: item, src: colorImage(item) }))
+  const imageChoices = product.images?.length
+    ? product.images.map((src, index) => ({ color: `Picture ${index + 1}`, src }))
+    : colorChoices.map((item) => ({ color: item, src: colorImage(item) }))
   return <section className="product-page section">
     <div className="breadcrumbs">Home / Shop / {product.audience} / {product.category} / {product.name}</div>
     <div className="product-overview">
       <div className="gallery"><div className="gallery-main"><StoreImage src={image} alt={`${product.name} in ${color}`} /><span className="pill sale">Limited price</span></div><div className="thumbnails">{imageChoices.map((choice) => <button className={choice.src === image ? 'selected' : ''} key={choice.color} onClick={() => { setColor(choice.color); setImage(choice.src) }}><StoreImage src={choice.src} alt={`${product.name} in ${choice.color}`} /></button>)}</div></div>
-      <div className="purchase-panel"><div><span className="eyebrow">{product.audience} · {product.category}</span><span className="rating">★ {product.rating} ({product.reviewCount} reviews)</span></div><h1>{product.name}</h1><p className="lead">A considered everyday layer with a clean structure, comfortable movement, and details designed to last beyond the season.</p><div className="price">{money(product.price)} <del>{money(product.price + 700)}</del><span className="pill sale">Save ₱700</span></div>
+      <div className="purchase-panel"><div><span className="eyebrow">{product.audience} · {product.category}</span><span className="rating">★ {product.rating} ({product.reviewCount} reviews)</span></div><h1>{product.name}</h1><p className="lead">{product.description || 'A considered everyday layer with a clean structure and comfortable movement.'}</p><div className="price">{money(product.price)} <del>{money(product.price + 700)}</del><span className="pill sale">Save ₱700</span></div>
         <div className="payment-note">Pay in 3 interest-free installments with GCash.</div>
         <fieldset><legend>Color <span>{color}</span></legend><div className="color-options">{colorChoices.map((item) => <button key={item} className={color === item ? 'selected' : ''} aria-label={`Select ${item}`} style={{ background: colorPalette[item] || '#8a8a82' }} onClick={() => { setColor(item); setImage(colorImage(item)) }} />)}</div></fieldset>
         <fieldset><legend>Size <button onClick={() => window.alert(product.audience === 'Baby' ? 'Baby size guide: choose by age. For the best fit, check the child’s height and weight.' : 'Size guide: XS 32–34, S 34–36, M 36–38, L 38–40, XL 40–42')}>Size guide</button></legend><div className="size-options" style={{ gridTemplateColumns: `repeat(${availableSizes.length}, 1fr)` }}>{availableSizes.map((item) => <button className={size === item ? 'selected' : ''} onClick={() => setSize(item)} key={item}>{item}</button>)}</div></fieldset>
@@ -416,15 +429,17 @@ function ProductDetail({ product, addToCart, isSaved, toggleSaved }: { product: 
   </section>
 }
 
-function Wishlist({ ids, openProduct, addToCart, remove, notify }: { ids: number[]; openProduct: (product: Product) => void; addToCart: (product: Product) => void; remove: (id: number) => void; notify: (message: string) => void }) {
+function Wishlist({ ids, openProduct, addToCart, remove, notify }: { ids: (string | number)[]; openProduct: (product: Product) => void; addToCart: (product: Product) => void; remove: (id: string | number) => void; notify: (message: string) => void }) {
+  const products = useCatalog()
   const saved = products.filter((product) => ids.includes(product.id))
   return <><section className="page-intro compact"><b className="eyebrow">Your edit</b><h1>Saved pieces</h1><p>Keep an eye on the pieces that feel like you. We’ll let you know when stock is moving.</p><div className="intro-actions"><button className="button secondary" onClick={() => { navigator.clipboard?.writeText(window.location.href); notify('Wishlist link copied') }}>Share wishlist</button><button className="button primary" onClick={() => { saved.forEach((product) => addToCart(product)); notify('Available pieces added to your bag') }}>Add all to bag</button></div></section><section className="section"><div className="product-grid">{saved.map((product) => <ProductCard key={product.id} product={product} openProduct={openProduct} action={<div className="saved-actions"><button onClick={() => addToCart(product)}>Add to bag</button><button aria-label={`Remove ${product.name}`} onClick={() => remove(product.id)}>Remove</button></div>} />)}</div>{!saved.length && <div className="empty"><h2>Your wishlist is ready for you</h2><p>Save pieces from the shop and they’ll appear here.</p></div>}</section></>
 }
 
-function Cart({ cart, setCart, navigate, moveToWishlist, notify }: { cart: Record<number, number>; setCart: React.Dispatch<React.SetStateAction<Record<number, number>>>; navigate: (page: Page) => void; moveToWishlist: (id: number) => void; notify: (message: string) => void }) {
+function Cart({ cart, setCart, navigate, moveToWishlist, notify }: { cart: Record<string, number>; setCart: React.Dispatch<React.SetStateAction<Record<string, number>>>; navigate: (page: Page) => void; moveToWishlist: (id: string | number) => void; notify: (message: string) => void }) {
+  const products = useCatalog()
   const items = products.filter((product) => cart[product.id])
   const subtotal = items.reduce((sum, product) => sum + product.price * cart[product.id], 0)
-  const update = (id: number, quantity: number) => setCart((current) => quantity <= 0 ? Object.fromEntries(Object.entries(current).filter(([key]) => Number(key) !== id)) : { ...current, [id]: quantity })
+  const update = (id: string | number, quantity: number) => setCart((current) => quantity <= 0 ? Object.fromEntries(Object.entries(current).filter(([key]) => key !== String(id))) : { ...current, [id]: quantity })
   return <section className="section cart-page"><div className="cart-heading"><div><span className="eyebrow">Your selection</span><h1>Shopping bag</h1><p>{items.length} considered pieces, ready when you are.</p></div><button className="text-link" onClick={() => navigate('shop')}>Continue shopping →</button></div>
     <div className="cart-layout"><div className="cart-items">{items.map((product) => <article key={product.id}><StoreImage src={product.image} alt={product.name} /><div><small>{product.category}</small><h3>{product.name}</h3><p>{product.colors.split(' · ')[0]} · {product.audience === 'Baby' ? '6–12M' : 'M'}</p><div className="cart-item-actions"><button onClick={() => { moveToWishlist(product.id); update(product.id, 0); notify(`${product.name} moved to your wishlist`) }}>Move to wishlist</button><button onClick={() => update(product.id, 0)}>Remove</button></div></div><div className="quantity"><button onClick={() => update(product.id, cart[product.id] - 1)}>−</button><span>{cart[product.id]}</span><button onClick={() => update(product.id, cart[product.id] + 1)}>+</button></div><b>{money(product.price * cart[product.id])}</b></article>)}</div>
       <aside className="summary"><h2>Order summary</h2><p><span>Subtotal</span><b>{money(subtotal)}</b></p><p><span>Delivery</span><b>{subtotal >= 2500 ? 'Complimentary' : money(180)}</b></p><p className="total"><span>Total</span><b>{money(subtotal + (subtotal >= 2500 ? 0 : 180))}</b></p><button className="button primary" disabled={!items.length} onClick={() => navigate('checkout')}>Secure checkout →</button><small>GCash · Visa · Mastercard · COD</small></aside>
@@ -432,7 +447,8 @@ function Cart({ cart, setCart, navigate, moveToWishlist, notify }: { cart: Recor
   </section>
 }
 
-function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Record<number, number>; setCart: React.Dispatch<React.SetStateAction<Record<number, number>>>; navigate: (page: Page) => void; notify: (message: string) => void; placeOrder: (order: CustomerOrder) => void }) {
+function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Record<string, number>; setCart: React.Dispatch<React.SetStateAction<Record<string, number>>>; navigate: (page: Page) => void; notify: (message: string) => void; placeOrder: (order: CustomerOrder) => void }) {
+  const products = useCatalog()
   const [confirmed, setConfirmed] = useState<CustomerOrder | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -552,6 +568,7 @@ function CustomerAccess({ navigate, notify }: { navigate: (page: Page) => void; 
 }
 
 function Account({ orders, wishlistCount, navigate, notify }: { orders: CustomerOrder[]; wishlistCount: number; navigate: (page: Page) => void; notify: (message: string) => void }) {
+  const products = useCatalog()
   const [view, setView] = useState<'overview' | 'orders'>('overview')
   const activeOrders = orders.filter((order) => order.status !== 'Delivered')
   const orderCard = (order: CustomerOrder) => {
@@ -568,6 +585,7 @@ function Footer({ navigate, notify }: { navigate: (page: Page) => void; notify: 
 }
 
 function SearchModal({ close, openProduct }: { close: () => void; openProduct: (product: Product) => void }) {
+  const products = useCatalog()
   const [query, setQuery] = useState('')
   const results = products.filter((product) => product.name.toLowerCase().includes(query.toLowerCase())).slice(0, 4)
   return <div className="modal-backdrop" onMouseDown={close}><div className="search-modal" onMouseDown={(e) => e.stopPropagation()}><div><h2>Search Krahila</h2><button onClick={close} aria-label="Close search">×</button></div><input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search pieces, collections, materials..." /><span>{query ? `${results.length} results` : 'Popular now'}</span><div className="search-results">{results.map((product) => <button key={product.id} onClick={() => openProduct(product)}><StoreImage src={product.image} alt="" /><span><b>{product.name}</b><small>{product.category} · {money(product.price)}</small></span><i>→</i></button>)}</div></div></div>
@@ -584,6 +602,7 @@ function Dashboard({ setView, notify }: { setView: (view: string) => void; notif
 }
 
 function AdminTable({ view, notify }: { view: string; notify: (message: string) => void }) {
+  const products = useCatalog()
   const rows = view === 'Products' || view === 'Inventory'
     ? products.slice(0, 6).map((product, index) => [product.name, product.category, `${48 - index * 6} units`, money(product.price)])
     : [['Mika Reyes', 'mika@example.com', '3 orders', 'Active'], ['Theo Aquino', 'theo@example.com', '5 orders', 'Active'], ['Camille Santos', 'camille@example.com', '2 orders', 'New'], ['Ana Lim', 'ana@example.com', '8 orders', 'Active']]

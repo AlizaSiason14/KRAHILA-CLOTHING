@@ -16,7 +16,7 @@ export function orderView(row: OrderRow) {
     placed: new Date(row.created_at).toLocaleDateString('en-PH'),
     status: row.status,
     total: Number(row.total),
-    items: row.items.map(item => ({ productId: Number(item.productId), quantity: item.qty })),
+    items: row.items.map(item => ({ productId: /^\d+$/.test(item.productId) ? Number(item.productId) : item.productId, quantity: item.qty })),
     arrival: row.status === 'Delivered' ? 'Delivered' : 'Delivery updates will appear here.',
     paymentMethod: row.payment_method,
   }

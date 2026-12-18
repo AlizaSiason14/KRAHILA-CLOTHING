@@ -1,6 +1,6 @@
 import { customerOrders, orderView } from '@/lib/customer-orders'
 import { getOrderSession } from '@/lib/app-auth'
-import { products } from '@/lib/catalog'
+import { loadProducts } from '@/lib/catalog-server'
 
 const paymentMethods = ['GCash', 'Credit / debit card', 'Cash on delivery']
 
@@ -47,18 +47,19 @@ export async function POST(request: Request) {
         return reply({ error: `Enter a valid ${field}.` }, 400)
       }
     }
+    const products = await loadProducts()
     if (!paymentMethods.includes(input.payment) || !Array.isArray(input.items) || !input.items.length || input.items.length > products.length) {
       return reply({ error: 'Choose a payment method and at least one product.' }, 400)
     }
 
-    const seen = new Set<number>()
+    const seen = new Set<string>()
     const items = []
     for (const item of input.items) {
-      const product = products.find(product => product.id === item?.productId)
-      if (!product || seen.has(product.id) || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100) {
+      const product = products.find(product => String(product.id) === String(item?.productId))
+      if (!product || seen.has(String(product.id)) || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100) {
         return reply({ error: 'Each product must have a quantity between 1 and 100.' }, 400)
       }
-      seen.add(product.id)
+      seen.add(String(product.id))
       items.push({
         productId: String(product.id), sku: `WEB-${product.id}`, name: product.name,
         size: 'Standard', color: product.colors.split(' · ')[0], qty: item.quantity,
