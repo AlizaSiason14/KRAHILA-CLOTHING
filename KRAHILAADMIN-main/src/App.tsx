@@ -1,4 +1,3 @@
-import { AdminSignIn } from "./components/AdminSignIn"
 import { useState } from "react"
 import { AdminPortal } from "./components/AdminPortal"
 import { CustomerPortal } from "./components/CustomerPortal"
@@ -15,26 +14,24 @@ function App() {
   }
 
   return (
-    <AdminSignIn>
-      <StoreProvider>
-        {mode === "customer" ? (
-          <CustomerPortal
-            notify={notify}
-            onSwitchToAdmin={() => setMode("admin")}
-          />
-        ) : (
-          <AdminPortal
-            notify={notify}
-            onSwitchToCustomer={() => setMode("customer")}
-          />
-        )}
-        {toast && (
-          <div className="fixed bottom-5 right-5 z-50 rounded-lg bg-[#111] px-4 py-3 text-xs text-white shadow-xl">
-            {toast}
-          </div>
-        )}
-      </StoreProvider>
-    </AdminSignIn>
+    <StoreProvider>
+      {mode === "customer" ? (
+        <CustomerPortal
+          notify={notify}
+          onSwitchToAdmin={() => setMode("admin")}
+        />
+      ) : (
+        <AdminPortal
+          notify={notify}
+          onSwitchToCustomer={() => setMode("customer")}
+        />
+      )}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 rounded-lg bg-[#111] px-4 py-3 text-xs text-white shadow-xl">
+          {toast}
+        </div>
+      )}
+    </StoreProvider>
   )
 }
 

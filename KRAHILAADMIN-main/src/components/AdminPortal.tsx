@@ -2,7 +2,8 @@ import { ProductGallery } from "./ProductGallery"
 import { AddProductModal } from "./AddProductModal"
 import { ProductEditor } from "./ProductEditor"
 import { Suppliers, Transactions } from "./Operations"
-import { FormEvent, useState } from "react"
+import { FormEvent, useEffect, useState } from "react"
+import { supabase } from "../lib/supabase"
 import {
   ASSETS_BASE,
   formatMoney,
@@ -13,7 +14,7 @@ import {
 import { AdminPage, Order, OrderItem, OrderStatus } from "../types"
 import { Bar, Card, Field, Kpi, OrderTable, Pair, Pill, Toggle } from "./ui"
 
-const nav: { page: AdminPage icon: string }[] = [
+const nav: { page: AdminPage; icon: string }[] = [
   { page: "Dashboard", icon: "6c0c0.svg" },
   { page: "Products", icon: "227e3.svg" },
   { page: "Inventory", icon: "f14a9.svg" },
@@ -55,6 +56,36 @@ export function AdminPortal({
     ordersSaving,
   } = useStore()
   const [loggedIn, setLoggedIn] = useState(false)
+  useEffect(() => {
+    let mounted = true
+    async function checkSession() {
+      const { data } = await supabase.auth.getUser()
+      if (mounted) setLoggedIn(data.user?.app_metadata?.role === "admin")
+    }
+    void checkSession()
+    const { data } = supabase.auth.onAuthStateChange(() => {
+      setTimeout(checkSession, 0)
+    })
+    return () => {
+      mounted = false
+      data.subscription.unsubscribe()
+    }
+  }, [])
+
+  async function signIn(email: string, password: string) {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    })
+    if (error) throw error
+    if (data.user?.app_metadata?.role !== "admin") {
+      throw new Error(
+        "This account does not have permission to manage products.",
+      )
+    }
+    setLoggedIn(true)
+  }
+
   const [role, setRole] = useState("Admin")
   const [page, setPage] = useState<AdminPage>("Dashboard")
   const [search, setSearch] = useState("")
@@ -71,7 +102,7 @@ export function AdminPortal({
       <AdminLogin
         role={role}
         setRole={setRole}
-        onLogin={() => setLoggedIn(true)}
+        onLogin={signIn}
         onSwitchToCustomer={onSwitchToCustomer}
         notify={notify}
       />
@@ -187,7 +218,10 @@ export function AdminPortal({
               <button
                 type="button"
                 className="w-full rounded-md px-2 py-2 text-left text-red-600 hover:bg-red-50"
-                onClick={() => setLoggedIn(false)}
+                onClick={() => {
+                  void supabase.auth.signOut()
+                  setLoggedIn(false)
+                }}
               >
                 Sign out
               </button>
@@ -253,21 +287,35 @@ function AdminLogin({
 }: {
   role: string
   setRole: (r: string) => void
-  onLogin: () => void
+  onLogin: (email: string, password: string) => Promise<void>
   onSwitchToCustomer: () => void
   notify: (s: string) => void
 }) {
   const [show, setShow] = useState(false)
   const [mfa, setMfa] = useState(true)
-  const [email, setEmail] = useState("director@krahilaclothingline.com")
-  const [password, setPassword] = useState("enterprise12")
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
 
-  const submit = (e: FormEvent) => {
+  const [signingIn, setSigningIn] = useState(false)
+  const [loginError, setLoginError] = useState("")
+
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!email || !password) {
       return notify("Enter your email address and password.")
     }
-    onLogin()
+    if (signingIn) return
+    setSigningIn(true)
+    setLoginError("")
+    try {
+      await onLogin(email, password)
+    } catch (error) {
+      setLoginError(
+        error instanceof Error ? error.message : "Unable to sign in.",
+      )
+    } finally {
+      setSigningIn(false)
+    }
   }
 
   return (
@@ -349,8 +397,17 @@ function AdminLogin({
           </div>
           <Toggle value={mfa} onChange={setMfa} />
         </div>
-        <button className="primary w-full py-3.5 text-xs" type="submit">
-          Sign In to Admin Dashboard
+        {loginError && (
+          <p role="alert" className="mb-4 text-sm text-red-700">
+            {loginError}
+          </p>
+        )}
+        <button
+          className="primary w-full py-3.5 text-xs"
+          type="submit"
+          disabled={signingIn}
+        >
+          {signingIn ? "Signing in…" : "Sign In to Admin Dashboard"}
         </button>
         <div className="mt-4 border-t border-[#e2e2df] pt-4 text-center">
           <button
