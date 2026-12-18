@@ -20,20 +20,23 @@ async function readPicture(file: File): Promise<string> {
   }
   const bitmap = await createImageBitmap(file)
   try {
-    const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height))
     const canvas = document.createElement("canvas")
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
     const context = canvas.getContext("2d")
     if (!context) throw new Error("Unable to prepare this picture.")
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-    const picture = canvas.toDataURL("image/webp", 0.8)
-    if (picture.length > 500000) {
-      throw new Error(
-        "This picture is too large after resizing. Choose a smaller picture.",
+    for (const maximumDimension of [1200, 960, 768, 600]) {
+      const scale = Math.min(
+        1,
+        maximumDimension / Math.max(bitmap.width, bitmap.height),
       )
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+      const picture = canvas.toDataURL("image/webp", 0.8)
+      if (picture.length <= 500000) return picture
     }
-    return picture
+    throw new Error(
+      "Unable to prepare this picture. Try a different JPG, PNG, or WebP file.",
+    )
   } finally {
     bitmap.close()
   }
@@ -64,6 +67,7 @@ export function AddProductModal({
   const [material, setMaterial] = useState("100% Organic Cotton")
   const [pictures, setPictures] = useState<string[]>([])
   const [processing, setProcessing] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
 
   useEffect(() => {
@@ -132,7 +136,7 @@ export function AddProductModal({
       return
     }
     processingRef.current = true
-    setProcessing(true)
+    setSaving(true)
     try {
       await onAdd(
         {
@@ -159,7 +163,7 @@ export function AddProductModal({
       )
     } finally {
       processingRef.current = false
-      setProcessing(false)
+      setSaving(false)
     }
   }
 
@@ -177,7 +181,7 @@ export function AddProductModal({
       aria-describedby="add-product-description"
       onCancel={(event) => {
         event.preventDefault()
-        onClose()
+        if (!saving) onClose()
       }}
       className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-[620px] overflow-y-auto rounded-2xl border border-[#e2e2df] bg-white p-6 text-[#111] shadow-2xl backdrop:bg-black/40"
     >
@@ -194,6 +198,7 @@ export function AddProductModal({
           type="button"
           aria-label="Close add product"
           className="grid size-8 shrink-0 place-items-center rounded-md hover:bg-[#f5f5f4]"
+          disabled={saving}
           onClick={onClose}
         >
           ×
@@ -340,7 +345,7 @@ export function AddProductModal({
             type="file"
             accept="image/jpeg,image/png,image/webp"
             multiple
-            disabled={processing || pictures.length >= 5}
+            disabled={processing || saving || pictures.length >= 5}
             onChange={(event) => {
               const files = Array.from(event.target.files || [])
               event.target.value = ""
@@ -348,9 +353,9 @@ export function AddProductModal({
             }}
           />
         </Field>
-        {processing && (
+        {(processing || saving) && (
           <p role="status" className="mb-3 text-xs">
-            Preparing pictures…
+            {saving ? "Saving product…" : "Preparing pictures…"}
           </p>
         )}
         {pictures.length > 0 && (
@@ -406,6 +411,7 @@ export function AddProductModal({
           <button
             className="secondary px-4 py-3"
             type="button"
+            disabled={saving}
             onClick={onClose}
           >
             Cancel
@@ -413,9 +419,9 @@ export function AddProductModal({
           <button
             className="primary px-4 py-3"
             type="submit"
-            disabled={processing}
+            disabled={processing || saving}
           >
-            Add to Catalog
+            {saving ? "Saving…" : "Add to Catalog"}
           </button>
         </div>
       </form>
