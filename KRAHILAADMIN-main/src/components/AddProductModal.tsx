@@ -11,19 +11,49 @@ const colorNames: Record<string, string> = {
   "#db7800": "Camel Tan",
 }
 
-async function readPicture(file: File): Promise<string> {
+interface PictureSettings {
+  maximumDimension: number
+  quality: number
+  maximumBytes: number
+}
+
+interface PreparedPicture {
+  original: File
+  url: string
+  width: number
+  height: number
+  bytes: number
+}
+
+async function readPicture(
+  file: File,
+  settings: PictureSettings,
+): Promise<PreparedPicture> {
   if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-    throw new Error("Choose JPG, PNG, or WebP pictures.")
+    throw new Error(`${file.name}: choose a JPG, JPEG, PNG, or WebP image.`)
   }
   if (file.size > 10 * 1024 * 1024) {
-    throw new Error("Each original picture must be 10 MB or smaller.")
+    throw new Error(
+      `${file.name}: the original image exceeds the 10 MB upload limit.`,
+    )
   }
-  const bitmap = await createImageBitmap(file)
+  let bitmap: ImageBitmap
+  try {
+    bitmap = await createImageBitmap(file)
+  } catch {
+    throw new Error(
+      `${file.name}: this image could not be decoded. Export it as JPG, PNG, or WebP and retry.`,
+    )
+  }
   try {
     const canvas = document.createElement("canvas")
     const context = canvas.getContext("2d")
     if (!context) throw new Error("Unable to prepare this picture.")
-    for (const maximumDimension of [1200, 960, 768, 600]) {
+    for (
+      let maximumDimension = settings.maximumDimension;
+      maximumDimension >= 256;
+      maximumDimension = Math.floor(maximumDimension * 0.8)
+    ) {
       const scale = Math.min(
         1,
         maximumDimension / Math.max(bitmap.width, bitmap.height),
@@ -31,11 +61,19 @@ async function readPicture(file: File): Promise<string> {
       canvas.width = Math.max(1, Math.round(bitmap.width * scale))
       canvas.height = Math.max(1, Math.round(bitmap.height * scale))
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-      const picture = canvas.toDataURL("image/webp", 0.8)
-      if (picture.length <= 500000) return picture
+      const url = canvas.toDataURL("image/webp", settings.quality / 100)
+      const bytes = Math.floor(((url.length - url.indexOf(",") - 1) * 3) / 4)
+      if (bytes <= settings.maximumBytes)
+        return {
+          original: file,
+          url,
+          width: canvas.width,
+          height: canvas.height,
+          bytes,
+        }
     }
     throw new Error(
-      "Unable to prepare this picture. Try a different JPG, PNG, or WebP file.",
+      `${file.name}: unable to fit the selected file-size limit. Choose a lower quality setting.`,
     )
   } finally {
     bitmap.close()
@@ -65,7 +103,13 @@ export function AddProductModal({
   const [color, setColor] = useState("#006b47")
   const [selectedSizes, setSelectedSizes] = useState(["M"])
   const [material, setMaterial] = useState("100% Organic Cotton")
-  const [pictures, setPictures] = useState<string[]>([])
+  const [pictures, setPictures] = useState<PreparedPicture[]>([])
+  const [pictureSettings, setPictureSettings] = useState<PictureSettings>({
+    maximumDimension: 1600,
+    quality: 85,
+    maximumBytes: 350 * 1024,
+  })
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
   const [processing, setProcessing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
@@ -94,8 +138,16 @@ export function AddProductModal({
     setProcessing(true)
     setError("")
     try {
-      const uploaded = await Promise.all(files.map(readPicture))
-      setPictures((current) => [...new Set([...current, ...uploaded])])
+      const uploaded = await Promise.all(
+        files.map((file) => readPicture(file, pictureSettings)),
+      )
+      setPictures((current) => [
+        ...current,
+        ...uploaded.filter(
+          (picture) =>
+            !current.some((existing) => existing.url === picture.url),
+        ),
+      ])
     } catch (failure) {
       setError(
         failure instanceof Error
@@ -108,19 +160,44 @@ export function AddProductModal({
     }
   }
 
+  async function changePictureSettings(nextSettings: PictureSettings) {
+    if (processingRef.current) return
+    processingRef.current = true
+    setProcessing(true)
+    setError("")
+    try {
+      const prepared = await Promise.all(
+        pictures.map((picture) => readPicture(picture.original, nextSettings)),
+      )
+      setPictures(prepared)
+      setPictureSettings(nextSettings)
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Unable to prepare the selected pictures.",
+      )
+    } finally {
+      processingRef.current = false
+      setProcessing(false)
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (processingRef.current) return
     const amount = Number(price)
     const quantity = Number(stock)
-    if (
-      !name.trim() ||
-      !category ||
-      !price.trim() ||
-      !Number.isSafeInteger(Math.round(amount * 100)) ||
-      amount < 0
-    ) {
-      setError("Enter a product name, category, and a valid price.")
+    if (!name.trim()) {
+      setError("Enter the product name.")
+      return
+    }
+    if (!category) {
+      setError("Choose a product category.")
+      return
+    }
+    if (!price.trim() || !Number.isSafeInteger(Math.round(amount * 100)) || amount < 0) {
+      setError("Enter a valid price of zero or more.")
       return
     }
     if (!Number.isSafeInteger(quantity) || quantity < 0 || !stock.trim()) {
@@ -146,8 +223,8 @@ export function AddProductModal({
           skuPrefix: `TL-${category.slice(0, 2).toUpperCase()}`,
           material: material.trim(),
           description: "",
-          image: pictures[0] || "b3cb1.png",
-          images: pictures,
+          image: pictures[0]?.url || "b3cb1.png",
+          images: pictures.map((picture) => picture.url),
           colorHex: color.toLowerCase(),
           sizes: sizes.filter((size) => selectedSizes.includes(size)),
           colors: [colorNames[color.toLowerCase()] || color.toUpperCase()],
@@ -339,11 +416,83 @@ export function AddProductModal({
             onChange={(event) => setMaterial(event.target.value)}
           />
         </Field>
+        <fieldset
+          disabled={processing || saving}
+          className="mb-4 rounded-lg border border-[#e2e2df] p-3"
+        >
+          <legend className="px-1 text-xs font-semibold">
+            Picture settings
+          </legend>
+          <p id="picture-upload-rules" className="mb-3 text-xs text-[#555552]">
+            JPG, JPEG, PNG, or WebP. Up to 5 pictures, 10 MB per original file.
+            Pictures keep their proportions and are saved as WebP.
+          </p>
+          <div className="grid gap-x-3 sm:grid-cols-3">
+            <Field label="Maximum image edge">
+              <select
+                className="input"
+                aria-label="Maximum image edge"
+                value={pictureSettings.maximumDimension}
+                onChange={(event) =>
+                  void changePictureSettings({
+                    ...pictureSettings,
+                    maximumDimension: Number(event.target.value),
+                  })
+                }
+              >
+                {[800, 1200, 1600, 2000].map((size) => (
+                  <option key={size} value={size}>
+                    {size} px
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Image quality">
+              <select
+                className="input"
+                aria-label="Image quality"
+                value={pictureSettings.quality}
+                onChange={(event) =>
+                  void changePictureSettings({
+                    ...pictureSettings,
+                    quality: Number(event.target.value),
+                  })
+                }
+              >
+                <option value={75}>75% · Smaller file</option>
+                <option value={85}>85% · Recommended</option>
+                <option value={95}>95% · Higher quality</option>
+              </select>
+            </Field>
+            <Field label="Prepared file limit">
+              <select
+                className="input"
+                aria-label="Prepared file limit"
+                value={pictureSettings.maximumBytes}
+                onChange={(event) =>
+                  void changePictureSettings({
+                    ...pictureSettings,
+                    maximumBytes: Number(event.target.value),
+                  })
+                }
+              >
+                <option value={200 * 1024}>200 KB per picture</option>
+                <option value={350 * 1024}>350 KB per picture</option>
+              </select>
+            </Field>
+          </div>
+          <p className="text-xs text-[#555552]">
+            The image edge reduces automatically when needed to meet the
+            file-size limit. Changing these settings updates the selected
+            pictures from their originals.
+          </p>
+        </fieldset>
         <Field label="Product Pictures (optional)">
           <input
             className="input h-auto py-2"
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+            aria-describedby="picture-upload-rules"
             multiple
             disabled={processing || saving || pictures.length >= 5}
             onChange={(event) => {
@@ -362,19 +511,36 @@ export function AddProductModal({
           <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
             {pictures.map((picture, index) => (
               <div
-                key={picture}
+                key={picture.url}
                 className="rounded-lg border border-[#e2e2df] p-2"
               >
                 <img
-                  src={picture}
+                  src={picture.url}
                   className="h-24 w-full rounded object-cover"
                   alt={`Selected product picture ${index + 1}`}
                 />
+                <p className="mt-2 break-all text-[10px] text-[#555552]">
+                  {picture.original.name}
+                </p>
+                <p className="text-[10px] text-[#555552]">
+                  {picture.width} × {picture.height} px ·{" "}
+                  {Math.ceil(picture.bytes / 1024)} KB WebP
+                </p>
+                <p className="text-[10px] text-[#777]">
+                  Original {(picture.original.size / 1024 / 1024).toFixed(2)} MB
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setPreviewIndex(index)}
+                  className="mt-1 inline-block text-[10px] text-[#006b47] underline"
+                >
+                  View larger picture {index + 1}
+                </button>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button
                     type="button"
                     className="text-[10px] text-[#006b47]"
-                    disabled={processing || index === 0}
+                    disabled={processing || saving || index === 0}
                     onClick={() =>
                       setPictures((current) => [
                         picture,
@@ -387,7 +553,7 @@ export function AddProductModal({
                   <button
                     type="button"
                     className="text-[10px] text-red-700"
-                    disabled={processing}
+                    disabled={processing || saving}
                     aria-label={`Remove picture ${index + 1}`}
                     onClick={() =>
                       setPictures((current) =>
@@ -401,6 +567,21 @@ export function AddProductModal({
               </div>
             ))}
           </div>
+        )}
+        {previewIndex !== null && pictures[previewIndex] && (
+          <figure className="mb-4 rounded-lg border border-[#e2e2df] p-3">
+            <div className="mb-2 flex items-center justify-between text-xs">
+              <figcaption>Picture {previewIndex + 1} preview</figcaption>
+              <button type="button" onClick={() => setPreviewIndex(null)}>
+                Close preview
+              </button>
+            </div>
+            <img
+              src={pictures[previewIndex].url}
+              alt={`Larger product picture ${previewIndex + 1}`}
+              className="max-h-[65vh] w-full rounded object-contain"
+            />
+          </figure>
         )}
         {error && (
           <p role="alert" className="mb-4 text-xs text-red-700">
