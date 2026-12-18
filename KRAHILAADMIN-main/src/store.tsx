@@ -467,6 +467,7 @@ function loadState(): PersistedState {
 }
 
 interface StoreContextValue extends PersistedState {
+  catalogLoading: boolean
   addCategory: (name: string) => void
   saveSupplier: (supplier: Supplier) => void
   addPurchase: (purchase: PurchaseOrder) => void
@@ -528,6 +529,7 @@ const StoreContext = createContext<StoreContextValue | null>(null)
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<PersistedState>(loadState)
   const [catalogError, setCatalogError] = useState("")
+  const [catalogLoading, setCatalogLoading] = useState(true)
   useEffect(() => {
     let cancelled = false
     async function refresh() {
@@ -544,6 +546,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           setCatalogError(
             error instanceof Error ? error.message : "Catalog unavailable",
           )
+      } finally {
+        if (!cancelled) setCatalogLoading(false)
       }
     }
     void refresh()
@@ -1312,6 +1316,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       <StoreContext.Provider
         value={{
           ...state,
+          catalogLoading,
           addCategory,
           saveSupplier,
           addPurchase,

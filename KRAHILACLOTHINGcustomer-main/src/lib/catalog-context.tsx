@@ -1,6 +1,7 @@
 'use client'
 import { createContext, ReactNode, useContext, useEffect, useState } from 'react'
 import type { Product } from './catalog'
+import { CatalogLoading } from '@/components/CatalogLoading'
 
 const CatalogContext = createContext<Product[]>([])
 export const useCatalog = () => useContext(CatalogContext)
@@ -30,7 +31,7 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
   }, [])
   return <>
     {error && <p className="section" role="alert">{error}</p>}
-    {products === null ? <p className="section" role="status">Loading products…</p> :
+    {products === null ? <CatalogLoading /> :
       products.length === 0 ? <p className="section">No products are currently available.</p> :
       <CatalogContext.Provider value={products}>{children}</CatalogContext.Provider>}
   </>
