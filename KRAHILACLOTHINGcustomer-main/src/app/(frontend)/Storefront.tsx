@@ -4,6 +4,7 @@ import Image, { type ImageProps } from 'next/image'
 import Link from 'next/link'
 import { type Product } from '@/lib/catalog'
 import { CatalogProvider, useCatalog } from '@/lib/catalog-context'
+import { DemoPayment } from '@/components/DemoPayment'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 
 function StoreImage(props: Omit<ImageProps, 'width' | 'height'>) {
@@ -453,14 +454,20 @@ function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Record<string
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [requestId, setRequestId] = useState('')
+  const [paymentFields, setPaymentFields] = useState<FormData | null>(null)
   const items = products.filter(product => cart[product.id])
   const total = items.reduce((sum, product) => sum + product.price * cart[product.id], 0)
   const delivery = total >= 2500 ? 0 : 180
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (saving || paymentFields) return
+    setError('')
+    setPaymentFields(new FormData(event.currentTarget))
+  }
+
+  async function saveOrder(fields: FormData) {
     if (saving) return
-    const fields = new FormData(event.currentTarget)
     let id = requestId
     try {
       id ||= window.sessionStorage.getItem('krahila-pending-order') || ''
@@ -504,7 +511,7 @@ function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Record<string
   if (confirmed) return <section className="confirmation section">
     <span className="success-mark">✓</span><h1>Order confirmed</h1>
     <p>Order <b>{confirmed.id}</b> is saved. Total {money(confirmed.total)}.</p>
-    <p>Payment method {confirmed.paymentMethod}. Payment confirmation is handled separately.</p>
+    <p>Payment method {confirmed.paymentMethod}. The payment was simulated and no money was charged.</p>
     <div className="button-row"><button className="button primary" onClick={() => navigate('tracking')}>View order status</button><button className="button secondary" onClick={() => navigate('home')}>Return home</button></div>
   </section>
 
@@ -523,7 +530,7 @@ function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Record<string
         </div>
         <h2>Payment method</h2>
         <div className="payment-options">{['GCash', 'Credit / debit card', 'Cash on delivery'].map((method, index) => <label key={method}><input type="radio" name="payment" value={method} defaultChecked={index === 0} required /> {method}</label>)}</div>
-        <p>Choosing a payment method records your preference. Payment processing is handled separately.</p>
+        <p>Demo payment. Payments are simulated and no money is charged.</p>
         <label className="check-label"><input type="checkbox" required /> I agree to the terms and return policy.</label>
       </fieldset>
       <aside className="summary">
@@ -532,10 +539,20 @@ function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Record<string
         <p><span>Subtotal</span><b>{money(total)}</b></p><p><span>Delivery</span><b>{money(delivery)}</b></p>
         <p className="total"><span>Total</span><b>{money(total + delivery)}</b></p>
         {error && <p role="alert">{error}</p>}
-        <button className="button primary" type="submit" disabled={saving || !items.length}>{saving ? 'Saving order…' : 'Place order'}</button>
+        <button className="button primary" type="submit" disabled={saving || !items.length}>{saving ? 'Saving order…' : 'Continue to demo payment'}</button>
         <button type="button" className="text-link" disabled={saving} onClick={() => navigate('cart')}>Return to bag</button>
       </aside>
     </form>
+    {paymentFields && <DemoPayment
+      method={String(paymentFields.get('payment'))}
+      amount={total + delivery}
+      onCancel={() => setPaymentFields(null)}
+      onComplete={() => {
+        const fields = paymentFields
+        setPaymentFields(null)
+        void saveOrder(fields)
+      }}
+    />}
   </section>
 }
 
