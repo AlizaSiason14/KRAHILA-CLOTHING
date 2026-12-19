@@ -74,7 +74,7 @@ export async function POST(request: Request) {
       phone: input.phone.trim(),
       shipping_address: [input.street, input.city, input.postalCode].map(value => value.trim()).join(', '),
       items, subtotal, tax: 0, total: subtotal + (subtotal >= 2500 ? 0 : 180),
-      payment_method: input.payment, channel: 'Online', status: 'Pending',
+      payment_method: `Demo · ${input.payment}`, channel: 'Online', status: 'Pending',
       created_at: new Date().toISOString(),
     }
     // The primary key makes retries safe, including simultaneous requests.
@@ -91,7 +91,7 @@ export async function POST(request: Request) {
             item.unitPrice === row.items[index].unitPrice) &&
           stored.shipping_address === row.shipping_address &&
           stored.phone === row.phone && stored.customer_name === row.customer_name &&
-          stored.payment_method === row.payment_method && Number(stored.total) === row.total) {
+          [row.payment_method, input.payment].includes(stored.payment_method) && Number(stored.total) === row.total) {
         return reply({ order: orderView(stored) })
       }
       return reply({ error: 'This order reference already exists with different details. Check your orders before retrying.' }, 409)
