@@ -1,3 +1,5 @@
+import { AdminProfile } from "./AdminProfile"
+import type { User } from "@supabase/supabase-js"
 import { AdminLoading } from "./AdminLoading"
 import { ProductGallery } from "./ProductGallery"
 import { AddProductModal } from "./AddProductModal"
@@ -58,13 +60,18 @@ export function AdminPortal({
     catalogLoading,
   } = useStore()
   const [loggedIn, setLoggedIn] = useState(false)
+  const [adminUser, setAdminUser] = useState<User | null>(null)
   const [checkingSession, setCheckingSession] = useState(true)
   useEffect(() => {
     let mounted = true
     async function checkSession() {
       try {
         const { data } = await supabase.auth.getUser()
-        if (mounted) setLoggedIn(data.user?.app_metadata?.role === "admin")
+        if (mounted) {
+          const user = data.user?.app_metadata?.role === "admin" ? data.user : null
+          setLoggedIn(Boolean(user))
+          setAdminUser(user)
+        }
       } catch {
         if (mounted) setLoggedIn(false)
       } finally {
@@ -92,6 +99,7 @@ export function AdminPortal({
         "This account does not have permission to manage products.",
       )
     }
+    setAdminUser(data.user)
     setLoggedIn(true)
   }
 
@@ -127,6 +135,8 @@ export function AdminPortal({
         page={page}
         role={role}
         brandName={settings.brandName}
+        profileName={adminUser?.user_metadata?.full_name || adminUser?.email || "Admin"}
+        profileImage={getImageUrl(adminUser?.user_metadata?.avatar_url || "6ab10.png")}
         setPage={(next) => {
           setPage(next)
           setSearch("")
@@ -185,9 +195,9 @@ export function AdminPortal({
               aria-label="Open profile"
             >
               <img
-                src={`${ASSETS_BASE}/6ab10.png`}
+                src={getImageUrl(adminUser?.user_metadata?.avatar_url || "6ab10.png")}
                 className="size-7 rounded-full object-cover"
-                alt="Laurent Dupont"
+                alt={adminUser?.user_metadata?.full_name || "Admin profile"}
               />
             </button>
           </div>
@@ -207,8 +217,8 @@ export function AdminPortal({
           {profileOpen && (
             <div className="absolute right-4 top-12 z-40 w-48 rounded-xl border border-[#e2e2df] bg-white p-2 text-xs shadow-xl">
               <div className="px-2 py-2">
-                <b>Laurent Dupont</b>
-                <p className="text-[#888880]">Creative Director · {role}</p>
+                <b>{adminUser?.user_metadata?.full_name || adminUser?.email || "Admin"}</b>
+                <p className="break-all text-[#888880]">{adminUser?.email}</p>
               </div>
               <button
                 type="button"
@@ -282,7 +292,7 @@ export function AdminPortal({
           {page === "Customers" && <Customers search={search} />}
           {page === "Sales" && <Sales search={search} notify={notify} />}
           {page === "Reports" && <Reports notify={notify} />}
-          {page === "Settings" && <Settings notify={notify} />}
+          {page === "Settings" && <div className="space-y-4">{adminUser && <AdminProfile key={adminUser.id} user={adminUser} onSaved={setAdminUser} />}<Settings notify={notify} /></div>}
           {page === "Staff" && <Staff search={search} notify={notify} />}
         </div>
       </main>
@@ -439,12 +449,16 @@ function Sidebar({
   page,
   role,
   brandName,
+  profileName,
+  profileImage,
   setPage,
   onSwitchToCustomer,
 }: {
   page: AdminPage
   role: string
   brandName: string
+  profileName: string
+  profileImage: string
   setPage: (p: AdminPage) => void
   onSwitchToCustomer: () => void
 }) {
@@ -489,12 +503,12 @@ function Sidebar({
       </div>
       <div className="m-4 mt-2 flex items-center gap-2 border-t border-[#e2e2df] pt-3">
         <img
-          src={`${ASSETS_BASE}/0b0e7.png`}
+          src={profileImage}
           className="size-6 rounded-full object-cover"
           alt=""
         />
         <div className="min-w-0 text-[9px]">
-          <b className="block truncate text-[10px]">Laurent Dupont</b>
+          <b className="block truncate text-[10px]">{profileName}</b>
           <span className="text-[#777]">{role}</span>
         </div>
       </div>
