@@ -28,7 +28,7 @@ def order(identifier, day, product, value, status='Delivered'):
 
 
 PRODUCTS = [{'id': identifier, 'name': 'Chart fixture', 'category': category, 'sku_prefix': identifier, 'price': 100, 'sizes': ['M'], 'colors': ['Green'], 'created_at': '2026-01-01T00:00:00Z', 'image': ''} for identifier, category in [('outer', 'Outerwear'), ('denim', 'Denim'), ('tops', 'Tops')]]
-ORDERS = [order('A', DAY, 'outer', 1240), order('B', DAY, 'denim', 680), order('C', DAY, 'archived', 245), order('D', YESTERDAY, 'outer', 50), order('E', YESTERDAY, 'tops', 320), order('SAMPLE-CHART', TODAY, 'outer', 9999), order('VOID-CHART', TODAY, 'outer', 8200, 'Voided')]
+ORDERS = [order('A', DAY, 'outer', 1240), order('B', DAY, 'denim', 680), order('C', DAY, 'archived', 245), order('D', YESTERDAY, 'outer', 50), order('E', YESTERDAY, 'tops', 320), order('F', TODAY-datetime.timedelta(days=3), 'outer', 100), order('G', TODAY-datetime.timedelta(days=3), 'denim', 100), order('SAMPLE-CHART', TODAY, 'outer', 9999), order('VOID-CHART', TODAY, 'outer', 8200, 'Voided')]
 
 
 def backend(route):
@@ -62,6 +62,28 @@ def date_text(day):
     return day.strftime('%b')+' '+str(day.day)+', '+str(day.year)
 
 
+
+def expect_bubbles(page, day, values):
+    bubbles = page.get_by_role('tooltip')
+    expect(bubbles).to_have_count(len(values))
+    for category, value in values.items():
+        bubble = bubbles.filter(has=page.get_by_text(category, exact=True))
+        expect(bubble).to_contain_text(date_text(day))
+        expect(bubble).to_contain_text(value)
+        expect(bubble).to_contain_text('UTC')
+        color = page.get_by_role('button', name='Inspect '+category, exact=True).locator('span').first.evaluate('(node)=>getComputedStyle(node).backgroundColor')
+        assert bubble.evaluate('(node)=>getComputedStyle(node).backgroundColor') == color
+    boxes = [bubbles.nth(index).bounding_box() for index in range(len(values))]
+    chart = page.get_by_role('group', name='Interactive daily item value chart', exact=True).bounding_box()
+    for index, box in enumerate(boxes):
+        assert box['x'] >= chart['x']-1 and box['x']+box['width'] <= chart['x']+chart['width']+1, (box, chart)
+        for other in boxes[index+1:]:
+            assert box['x']+box['width'] <= other['x'] or other['x']+other['width'] <= box['x'] or box['y']+box['height'] <= other['y'] or other['y']+other['height'] <= box['y'], (box, other)
+    expect(page.get_by_role('button', name='Close chart details', exact=True)).to_have_count(1)
+
+
+ZERO_VALUES = {'Outerwear': '₱0.00', 'Denim': '₱0.00', 'Tops': '₱0.00', 'Uncategorized / archived': '₱0.00'}
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH', '/usr/bin/chromium'), args=['--no-sandbox'])
     page = browser.new_page(viewport={'width': 1440, 'height': 1000})
@@ -69,94 +91,99 @@ with sync_playwright() as playwright:
     page.on('pageerror', lambda error: errors.append(str(error)))
     sign_in(page)
     plot = page.get_by_role('group', name='Interactive daily item value chart', exact=True)
-    tooltip = page.get_by_role('tooltip')
-    expect(tooltip).to_have_count(0)
+    bubbles = page.get_by_role('tooltip')
+    expect(bubbles).to_have_count(0)
     expect(plot.locator('svg polyline')).to_have_count(4)
-    # Hover values are category item values before tax, rather than order grand totals.
+    # Distinct points retain their individual floating bubble and before-tax values.
     page.mouse.move(**point(plot, 27, 1240))
-    expect(tooltip).to_contain_text('Outerwear')
-    expect(tooltip).to_contain_text('₱1,240.00')
-    expect(tooltip).to_contain_text(date_text(DAY))
-    expect(tooltip).to_contain_text('UTC')
-    assert tooltip.evaluate('(node)=>getComputedStyle(node).backgroundColor') == 'rgb(0, 107, 71)'
-    # The bubble cannot block hovering a different series underneath it.
+    expect_bubbles(page, DAY, {'Outerwear': '₱1,240.00'})
     page.mouse.move(**point(plot, 27, 680))
-    expect(tooltip).to_contain_text('Denim')
-    expect(tooltip).to_contain_text('₱680.00')
-    assert tooltip.evaluate('(node)=>getComputedStyle(node).backgroundColor') == 'rgb(60, 59, 110)'
+    expect_bubbles(page, DAY, {'Denim': '₱680.00'})
     page.mouse.move(30, 30)
-    expect(tooltip).to_have_count(0)
-    # A clicked point remains selected after the pointer leaves the graph.
-    page.mouse.click(**point(plot, 27, 1240))
-    page.mouse.move(30, 30)
-    expect(tooltip).to_contain_text('₱1,240.00')
+    expect(bubbles).to_have_count(0)
+    # Equal positive values show both colors, while other points on that day are excluded.
+    page.mouse.move(**point(plot, 26, 100))
+    expect_bubbles(page, TODAY-datetime.timedelta(days=3), {'Outerwear': '₱100.00', 'Denim': '₱100.00'})
+    group = page.get_by_role('group', name='Overlapping chart points', exact=True)
+    group.get_by_text('2 categories at this point', exact=True).hover()
+    expect(bubbles).to_have_count(2)
     page.get_by_role('button', name='Close chart details', exact=True).click()
-    expect(tooltip).to_have_count(0)
+    expect(bubbles).to_have_count(0)
     expect(plot).to_be_focused()
-    # Keyboard navigation reaches all dates and categories, including coincident zero values.
+    # All four zero points remain separate; visually touching non-equal values stay exact.
     page.keyboard.press('End')
-    expect(tooltip).to_contain_text(date_text(TODAY))
-    expect(tooltip).to_contain_text('₱0.00')
+    expect_bubbles(page, TODAY, ZERO_VALUES)
+    assert plot.evaluate('(node)=>node.getAttribute("aria-describedby").split(" ").every(id=>document.getElementById(id))')
     page.keyboard.press('ArrowLeft')
-    expect(tooltip).to_contain_text(date_text(YESTERDAY))
-    expect(tooltip).to_contain_text('₱50.00')
+    expect_bubbles(page, YESTERDAY, {'Outerwear': '₱50.00', 'Denim': '₱0.00', 'Uncategorized / archived': '₱0.00'})
     page.keyboard.press('ArrowLeft')
-    expect(tooltip).to_contain_text('₱1,240.00')
+    expect_bubbles(page, DAY, {'Outerwear': '₱1,240.00'})
     page.keyboard.press('ArrowDown')
-    expect(tooltip).to_contain_text('Denim')
-    expect(tooltip).to_contain_text('₱680.00')
+    expect_bubbles(page, DAY, {'Denim': '₱680.00'})
     page.keyboard.press('ArrowDown')
-    expect(tooltip).to_contain_text('Tops')
-    expect(tooltip).to_contain_text('₱0.00')
+    expect_bubbles(page, DAY, {'Tops': '₱0.00'})
     page.get_by_role('button', name='Inspect Uncategorized / archived', exact=True).click()
-    expect(tooltip).to_contain_text('₱245.00')
+    expect_bubbles(page, DAY, {'Uncategorized / archived': '₱245.00'})
     page.keyboard.press('Escape')
-    expect(tooltip).to_have_count(0)
+    expect(bubbles).to_have_count(0)
     expect(plot).to_be_focused()
     page.keyboard.press('Home')
-    expect(tooltip).to_contain_text(date_text(TODAY-datetime.timedelta(days=29)))
+    expect_bubbles(page, TODAY-datetime.timedelta(days=29), ZERO_VALUES)
     page.keyboard.press('ArrowLeft')
-    expect(tooltip).to_contain_text(date_text(TODAY-datetime.timedelta(days=29)))
-    page.keyboard.press('Escape')
-    # Legend selection can inspect an orange series with readable dark text.
+    expect_bubbles(page, TODAY-datetime.timedelta(days=29), ZERO_VALUES)
+    # The shared close button remains keyboard-accessible outside the plot.
+    page.keyboard.press('Tab')
+    expect(page.get_by_role('button', name='Close chart details', exact=True)).to_be_focused()
+    page.keyboard.press('Enter')
+    expect(bubbles).to_have_count(0)
+    expect(plot).to_be_focused()
     page.get_by_role('button', name='Inspect Tops', exact=True).click()
-    expect(tooltip).to_contain_text('₱320.00')
-    expect(tooltip).to_contain_text(date_text(YESTERDAY))
-    assert tooltip.evaluate('(node)=>getComputedStyle(node).color') == 'rgb(17, 17, 17)'
+    expect_bubbles(page, YESTERDAY, {'Tops': '₱320.00'})
+    assert bubbles.evaluate('(node)=>getComputedStyle(node).color') == 'rgb(17, 17, 17)'
     page.get_by_role('heading', name='Overview Dashboard', exact=True).click()
-    expect(tooltip).to_have_count(0)
-    # Bubbles remain within the chart horizontally at both ends and on mobile.
-    for width in [1440, 768, 390]:
+    expect(bubbles).to_have_count(0)
+    # Clicks pin every bubble in the overlapping group.
+    page.mouse.click(**point(plot, 26, 100))
+    page.mouse.move(30, 30)
+    expect_bubbles(page, TODAY-datetime.timedelta(days=3), {'Outerwear': '₱100.00', 'Denim': '₱100.00'})
+    page.get_by_role('button', name='Close chart details', exact=True).click()
+    # Grouped bubbles wrap without overlapping each other or overflowing the chart.
+    artifact_dir = os.environ.get('ADMIN_TEST_ARTIFACT_DIR')
+    if artifact_dir: Path(artifact_dir).mkdir(parents=True, exist_ok=True)
+    for width in [1920, 1440, 768, 390]:
         page.set_viewport_size({'width': width, 'height': 1000})
         plot.scroll_into_view_if_needed()
         plot.focus()
-        for key in ['Home', 'End']:
+        for key, day in [('Home', TODAY-datetime.timedelta(days=29)), ('End', TODAY)]:
             page.keyboard.press(key)
-            expect(tooltip).to_be_visible()
-            box, chart = tooltip.bounding_box(), plot.bounding_box()
-            assert box['x'] >= chart['x']-1 and box['x']+box['width'] <= chart['x']+chart['width']+1, (width, key, box, chart)
+            expect_bubbles(page, day, ZERO_VALUES)
+        if artifact_dir and width == 1920:
+            plot.locator('../..').screenshot(path=str(Path(artifact_dir)/'chart-overlap-desktop.png'))
         page.keyboard.press('Escape')
+        expect(bubbles).to_have_count(0)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    print('PASS desktop hover, keyboard controls, and responsive bubble bounds.', flush=True)
-    artifact_dir = os.environ.get('ADMIN_TEST_ARTIFACT_DIR')
-    if artifact_dir:
-        Path(artifact_dir).mkdir(parents=True, exist_ok=True)
-        page.set_viewport_size({'width': 1440, 'height': 1000})
-        plot.focus(); page.keyboard.press('End'); page.keyboard.press('ArrowLeft'); page.keyboard.press('ArrowLeft')
-        page.screenshot(path=str(Path(artifact_dir)/'chart-bubble-desktop.png'))
     assert not errors, errors
-    # Touch interactions use taps, without relying on hover events.
+    print('PASS desktop overlap groups, exact values/colors, hover, pinning, keyboard, shared dismissal, and responsive card placement.', flush=True)
+    # Touch can select a single series, two positive overlaps, and all zero overlaps.
     touch = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    touch.on('pageerror', lambda error: errors.append(str(error)))
     sign_in(touch)
     touch_plot = touch.get_by_role('group', name='Interactive daily item value chart', exact=True)
     touch_plot.scroll_into_view_if_needed()
-    location = point(touch_plot, 27, 1240)
-    touch.touchscreen.tap(**location)
-    expect(touch.get_by_role('tooltip')).to_contain_text('₱1,240.00')
+    touch.touchscreen.tap(**point(touch_plot, 27, 1240))
+    expect_bubbles(touch, DAY, {'Outerwear': '₱1,240.00'})
     touch.get_by_role('button', name='Inspect Denim', exact=True).tap()
-    expect(touch.get_by_role('tooltip')).to_contain_text('₱680.00')
-    if artifact_dir: touch.screenshot(path=str(Path(artifact_dir)/'chart-bubble-mobile.png'))
+    expect_bubbles(touch, DAY, {'Denim': '₱680.00'})
+    touch.get_by_role('button', name='Close chart details', exact=True).tap()
+    touch_plot.scroll_into_view_if_needed()
+    touch.touchscreen.tap(**point(touch_plot, 26, 100))
+    expect_bubbles(touch, TODAY-datetime.timedelta(days=3), {'Outerwear': '₱100.00', 'Denim': '₱100.00'})
+    touch_plot.scroll_into_view_if_needed()
+    touch.touchscreen.tap(**point(touch_plot, 29, 0))
+    expect_bubbles(touch, TODAY, ZERO_VALUES)
+    if artifact_dir: touch_plot.locator('../..').screenshot(path=str(Path(artifact_dir)/'chart-overlap-mobile.png'))
     touch.get_by_role('button', name='Close chart details', exact=True).tap()
     expect(touch.get_by_role('tooltip')).to_have_count(0)
+    assert not errors, errors
     browser.close()
-    print('PASS exact chart dates/values/colors, hover switching beneath bubbles, pinned clicks, keyboard date/category navigation, overlapping points, close/Escape/outside dismissal, bubble bounds on desktop/tablet/mobile, and touch selection.')
+    print('PASS touch selection of single points, matching positive points and four zero-value points, with separate readable bubbles.')
