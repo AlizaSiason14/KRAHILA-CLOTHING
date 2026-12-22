@@ -1,3 +1,5 @@
+import { downloadOrderDocuments } from "../lib/order-documents"
+import { DetailDrawer } from "./DetailDrawer"
 import { AdminProfile } from "./AdminProfile"
 import type { User } from "@supabase/supabase-js"
 import { AdminLoading } from "./AdminLoading"
@@ -1587,8 +1589,14 @@ function Sales({
   search: string
   notify: (s: string) => void
 }) {
-  const { products, orders, settings, placeOrder, updateOrderStatus } =
-    useStore()
+  const {
+    products,
+    orders,
+    settings,
+    placeOrder,
+    updateOrderStatus,
+    ordersSaving,
+  } = useStore()
   const [selectedProdId, setSelectedProdId] = useState(products[0]?.id || "")
   const activeProd =
     products.find((p) => p.id === selectedProdId) || products[0]
@@ -1598,17 +1606,35 @@ function Sales({
   const [basket, setBasket] = useState<OrderItem[]>([])
   const [pay, setPay] = useState("Debit/Credit")
   const [customerName, setCustomerName] = useState("Walk-In VIP Client")
-  const [selectedOrderId, setSelectedOrderId] = useState(orders[0]?.id || "")
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null)
+  const [orderActionMessage, setOrderActionMessage] = useState<{
+    orderId: string
+    text: string
+    error: boolean
+  } | null>(null)
 
   const filteredOrders = orders.filter((o) =>
     `${o.id} ${o.customerName} ${o.status} ${o.items.map((i) => i.name).join(" ")}`
       .toLowerCase()
       .includes(search.toLowerCase()),
   )
-  const activeOrder: Order | undefined =
-    orders.find((o) => o.id === selectedOrderId) ||
-    filteredOrders[0] ||
-    orders[0]
+  const activeOrder: Order | undefined = orders.find(
+    (order) => order.id === selectedOrderId,
+  )
+
+  async function changeOrderStatus(status: OrderStatus) {
+    if (!activeOrder || ordersSaving) return
+    const orderId = activeOrder.id
+    setOrderActionMessage(null)
+    const saved = await updateOrderStatus(orderId, status)
+    setOrderActionMessage({
+      orderId,
+      error: !saved,
+      text: saved
+        ? `Order ${orderId} marked as ${status}.`
+        : "Supabase could not confirm the update. Refresh orders before retrying.",
+    })
+  }
 
   const addToPosBasket = () => {
     if (!activeProd) return
@@ -1858,31 +1884,37 @@ function Sales({
           />
         </Card>
         {activeOrder && (
-          <Card>
+          <DetailDrawer
+            title={`Order details · ${activeOrder.id}`}
+            description={`Placed ${activeOrder.createdAt} · ${activeOrder.channel} · ${activeOrder.paymentMethod}`}
+            onClose={() => {
+              setSelectedOrderId(null)
+              setOrderActionMessage(null)
+            }}
+          >
+            {orderActionMessage?.orderId === activeOrder.id && (
+              <p
+                role={orderActionMessage.error ? "alert" : "status"}
+                className={`mb-3 ${
+                  orderActionMessage.error ? "text-red-700" : "text-[#006b47]"
+                }`}
+              >
+                {orderActionMessage.text}
+              </p>
+            )}
+            {ordersSaving && (
+              <p role="status" className="mb-3 text-[#006b47]">
+                Saving order…
+              </p>
+            )}
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h2 className="font-semibold">
-                  Order Detail Panel: {activeOrder.id}
-                </h2>
-                <p className="text-[9px] text-[#888]">
-                  Placed {activeOrder.createdAt} · {activeOrder.channel} ·{" "}
-                  {activeOrder.paymentMethod}
-                </p>
-              </div>
               <div className="flex flex-wrap gap-1">
                 {statuses.map((st) => (
                   <button
                     type="button"
                     key={st}
-                    onClick={async () => {
-                      if (!(await updateOrderStatus(activeOrder.id, st)))
-                        return notify(
-                          "Order update failed. Check the Supabase error.",
-                        )
-                      notify(
-                        `Order ${activeOrder.id} marked as ${st} (synced to Customer Portal).`,
-                      )
-                    }}
+                    disabled={ordersSaving}
+                    onClick={() => void changeOrderStatus(st)}
                     className={`rounded-md border px-2 py-1 text-[9px] font-medium ${
                       activeOrder.status === st
                         ? "border-[#006b47] bg-[#006b47] text-white"
@@ -1930,29 +1962,21 @@ function Sales({
               <button
                 type="button"
                 className="secondary text-red-600"
-                onClick={async () => {
-                  if (!(await updateOrderStatus(activeOrder.id, "Voided")))
-                    return notify(
-                      "Order update failed. Check the Supabase error.",
-                    )
-                  notify(`Order ${activeOrder.id} voided.`)
-                }}
+                disabled={ordersSaving}
+                onClick={() => void changeOrderStatus("Voided")}
               >
                 Void Order
               </button>
               <button
                 type="button"
                 className="primary"
-                onClick={() =>
-                  notify(
-                    `Invoice and shipping labels generated for ${activeOrder.id}.`,
-                  )
-                }
+                disabled={ordersSaving}
+                onClick={() => downloadOrderDocuments(activeOrder, settings)}
               >
                 Generate Invoice & Labels
               </button>
             </div>
-          </Card>
+          </DetailDrawer>
         )}
       </div>
     </div>

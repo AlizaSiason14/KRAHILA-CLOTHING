@@ -187,13 +187,33 @@ export function OrderTable({
             return (
               <tr
                 key={order.id}
-                onClick={() => onSelect?.(order)}
+                onClick={(event) => {
+                  if (!onSelect) return
+                  event.currentTarget
+                    .querySelector<HTMLButtonElement>("[data-order-select]")
+                    ?.focus()
+                  onSelect(order)
+                }}
                 className={`${onSelect ? "cursor-pointer" : ""} ${
                   selectedOrderId === order.id ? "bg-[#f2f6f4]" : ""
                 }`}
               >
                 <td>
-                  <b>{order.id}</b>
+                  {onSelect ? (
+                    <button
+                      type="button"
+                      data-order-select
+                      className="rounded text-left font-semibold underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-[#006b47]"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onSelect(order)
+                      }}
+                    >
+                      {order.id}
+                    </button>
+                  ) : (
+                    <b>{order.id}</b>
+                  )}
                 </td>
                 <td>{order.customerName}</td>
                 <td className="max-w-[220px] truncate">{summary}</td>
