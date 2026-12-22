@@ -1,6 +1,15 @@
+import {
+  adjustSharedStock,
+  createSharedPurchase,
+  loadPurchasing,
+  receiveSharedPurchase,
+  saveSharedCategory,
+  saveSharedSupplier,
+} from "./lib/purchasing"
 import { fetchOrders, orderToRow } from "./lib/orders"
 import {
   createContext,
+  useCallback,
   ReactNode,
   useContext,
   useEffect,
@@ -460,18 +469,40 @@ function loadState(): PersistedState {
     }
     if (!raw) return defaultState
     const parsed = JSON.parse(raw) as Partial<PersistedState>
-    return { ...defaultState, ...parsed, orders: [] }
+    if (
+      (parsed.suppliers?.length ||
+        parsed.purchases?.length ||
+        parsed.categories?.length) &&
+      !window.localStorage.getItem(`${STORAGE_KEY}_before_shared_purchasing`)
+    )
+      window.localStorage.setItem(
+        `${STORAGE_KEY}_before_shared_purchasing`,
+        raw,
+      )
+    return {
+      ...defaultState,
+      ...parsed,
+      orders: [],
+      suppliers: [],
+      purchases: [],
+      categories: defaultState.categories,
+    }
   } catch {
     return defaultState
   }
 }
 
 interface StoreContextValue extends PersistedState {
+  categoriesError: string
   catalogLoading: boolean
-  addCategory: (name: string) => void
-  saveSupplier: (supplier: Supplier) => void
-  addPurchase: (purchase: PurchaseOrder) => void
-  receivePurchase: (id: string) => void
+  addCategory: (name: string) => Promise<void>
+  saveSupplier: (supplier: Supplier) => Promise<void>
+  addPurchase: (purchase: PurchaseOrder) => Promise<void>
+  receivePurchase: (id: string) => Promise<void>
+  refreshPurchasing: () => Promise<void>
+  purchasingLoading: boolean
+  purchasingSaving: boolean
+  purchasingError: string
   importSampleTransactions: () => Promise<void>
   refreshOrders: () => Promise<void>
   ordersLoading: boolean
@@ -512,7 +543,11 @@ interface StoreContextValue extends PersistedState {
     stockChanges: VariantStockChange[],
   ) => Promise<void>
   deleteProduct: (id: string) => Promise<boolean>
-  restockInventory: (sku: string, addQty: number) => void
+  restockInventory: (
+    sku: string,
+    addQty: number,
+    adjustmentId: string,
+  ) => Promise<void>
   toggleStaffActive: (id: string) => void
   inviteStaff: (
     member: Omit<StaffMember, "id" | "lastLogin" | "avatar" | "active">,
@@ -560,6 +595,47 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const [categoriesError, setCategoriesError] = useState("")
+  const categoryRevision = useRef(0)
+  useEffect(() => {
+    let mounted = true
+    let request = 0
+    async function refresh() {
+      const id = ++request
+      const revision = categoryRevision.current
+      const result = await supabase
+        .from("categories")
+        .select("name")
+        .order("name")
+      if (!mounted || id !== request || revision !== categoryRevision.current)
+        return
+      if (result.error) {
+        setCategoriesError(
+          `Unable to load shared categories. ${result.error.message}`,
+        )
+        return
+      }
+      setState((current) => ({
+        ...current,
+        categories: [
+          ...new Set([
+            ...defaultState.categories,
+            ...(result.data || []).map((row) => String(row.name)),
+          ]),
+        ],
+      }))
+      setCategoriesError("")
+    }
+    void refresh()
+    const timer = window.setInterval(refresh, 30000)
+    window.addEventListener("focus", refresh)
+    return () => {
+      mounted = false
+      window.clearInterval(timer)
+      window.removeEventListener("focus", refresh)
+    }
+  }, [])
+
   const [ordersLoading, setOrdersLoading] = useState(true)
   const [ordersSaving, setOrdersSaving] = useState(false)
   const [ordersError, setOrdersError] = useState("")
@@ -587,8 +663,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void refreshOrders()
+    const refreshIfIdle = () => {
+      if (!orderMutation.current) void refreshOrders()
+    }
+    const timer = window.setInterval(refreshIfIdle, 30000)
+    window.addEventListener("focus", refreshIfIdle)
     return () => {
       ordersRequest.current++
+      window.clearInterval(timer)
+      window.removeEventListener("focus", refreshIfIdle)
     }
   }, [])
 
@@ -596,7 +679,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       window.localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ ...state, orders: [] }),
+        JSON.stringify({ ...state, orders: [], suppliers: [], purchases: [] }),
       )
     } catch {
       // ignore storage quota errors
@@ -675,68 +758,131 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState((s) => ({ ...s, activeCustomerId: id }))
   }
 
-  const addCategory = (name: string) => {
-    const trimmed = name.trim()
-    if (!trimmed) return
-    setState((s) => ({
-      ...s,
-      categories: s.categories.some(
-        (c) => c.toLowerCase() === trimmed.toLowerCase(),
-      )
-        ? s.categories
-        : [...s.categories, trimmed],
-    }))
-  }
+  const [purchasingLoading, setPurchasingLoading] = useState(true)
+  const [purchasingSaving, setPurchasingSaving] = useState(false)
+  const [purchasingError, setPurchasingError] = useState("")
+  const purchasingMutation = useRef(false)
+  const purchasingRequest = useRef(0)
 
-  const saveSupplier = (supplier: Supplier) => {
-    if (!supplier.name.trim()) return
-    setState((s) => ({
-      ...s,
-      suppliers: [
-        ...s.suppliers.filter((item) => item.id !== supplier.id),
-        supplier,
-      ],
-    }))
-  }
+  const refreshPurchasing = useCallback(async () => {
+    if (purchasingMutation.current) return
+    const request = ++purchasingRequest.current
+    setPurchasingLoading(true)
+    try {
+      const shared = await loadPurchasing()
+      if (request === purchasingRequest.current) {
+        setState((current) => ({ ...current, ...shared }))
+        setPurchasingError("")
+      }
+    } catch (error) {
+      if (request === purchasingRequest.current)
+        setPurchasingError(
+          error instanceof Error
+            ? error.message
+            : "Unable to load purchasing records.",
+        )
+    } finally {
+      if (request === purchasingRequest.current) setPurchasingLoading(false)
+    }
+  }, [])
 
-  const addPurchase = (purchase: PurchaseOrder) => {
-    setState((s) => {
-      if (
-        !s.suppliers.some(
-          (item) => item.id === purchase.supplierId && item.active,
-        ) ||
-        !s.inventory.some((item) => item.sku === purchase.sku) ||
-        !Number.isInteger(purchase.quantity) ||
-        purchase.quantity <= 0 ||
-        !Number.isFinite(purchase.unitCost) ||
-        purchase.unitCost < 0
-      )
-        return s
-      return { ...s, purchases: [...s.purchases, purchase] }
+  useEffect(() => {
+    void refreshPurchasing()
+    const timer = window.setInterval(refreshPurchasing, 30000)
+    window.addEventListener("focus", refreshPurchasing)
+    const { data } = supabase.auth.onAuthStateChange(() => {
+      setTimeout(() => {
+        void refreshPurchasing()
+        void refreshOrders()
+      }, 0)
     })
+    return () => {
+      purchasingRequest.current++
+      window.clearInterval(timer)
+      window.removeEventListener("focus", refreshPurchasing)
+      data.subscription.unsubscribe()
+    }
+  }, [refreshPurchasing])
+
+  const changePurchasing = async (operation: () => Promise<void>) => {
+    if (purchasingMutation.current)
+      throw new Error("Wait for the current purchasing change to finish.")
+    purchasingMutation.current = true
+    purchasingRequest.current++
+    setPurchasingLoading(false)
+    setPurchasingSaving(true)
+    try {
+      await operation()
+      setPurchasingError("")
+    } catch (error) {
+      setPurchasingError(
+        error instanceof Error
+          ? error.message
+          : "Unable to save purchasing records.",
+      )
+      throw error
+    } finally {
+      purchasingMutation.current = false
+      setPurchasingSaving(false)
+    }
   }
 
-  const receivePurchase = (id: string) => {
-    setState((s) => {
-      const purchase = s.purchases.find((item) => item.id === id)
-      if (!purchase || purchase.receivedAt) return s
-      const target = s.inventory.find((item) => item.sku === purchase.sku)
-      if (!target) return s
-      return {
-        ...s,
-        inventory: s.inventory.map((item) =>
-          item === target
-            ? { ...item, qty: item.qty + purchase.quantity }
-            : item,
+  const addCategory = async (name: string) => {
+    categoryRevision.current++
+    try {
+      const saved = await saveSharedCategory(name)
+      setState((current) => ({
+        ...current,
+        categories: [...new Set([...current.categories, saved])],
+      }))
+      setCategoriesError("")
+    } finally {
+      categoryRevision.current++
+    }
+  }
+
+  const saveSupplier = async (supplier: Supplier) =>
+    changePurchasing(async () => {
+      const saved = await saveSharedSupplier(supplier)
+      setState((current) => ({
+        ...current,
+        suppliers: [
+          ...current.suppliers.filter((item) => item.id !== saved.id),
+          saved,
+        ],
+      }))
+    })
+
+  const addPurchase = async (purchase: PurchaseOrder) =>
+    changePurchasing(async () => {
+      const saved = await createSharedPurchase(purchase)
+      setState((current) => ({
+        ...current,
+        purchases: [
+          saved,
+          ...current.purchases.filter((item) => item.id !== saved.id),
+        ],
+      }))
+    })
+
+  const receivePurchase = async (id: string) =>
+    changePurchasing(async () => {
+      const saved = await receiveSharedPurchase(id)
+      setState((current) => ({
+        ...current,
+        purchases: current.purchases.map((item) =>
+          item.id === saved.id ? saved : item,
         ),
-        purchases: s.purchases.map((item) =>
-          item.id === id
-            ? { ...item, receivedAt: new Date().toISOString() }
-            : item,
-        ),
+      }))
+      try {
+        const catalog = await loadCatalog()
+        setState((current) => ({ ...current, ...catalog }))
+      } catch {
+        throw new Error(
+          "Receipt was saved in Supabase. Refresh the catalog to see updated stock.",
+        )
       }
     })
-  }
 
   const importSampleTransactions = async () => {
     if (orderMutation.current || !state.products.length) return
@@ -1235,13 +1381,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return true
   }
 
-  const restockInventory = (sku: string, addQty: number) => {
-    setState((s) => ({
-      ...s,
-      inventory: s.inventory.map((inv) =>
-        inv.sku === sku ? { ...inv, qty: Math.max(0, inv.qty + addQty) } : inv,
-      ),
-    }))
+  const restockInventory = async (
+    sku: string,
+    addQty: number,
+    adjustmentId: string,
+  ) => {
+    await adjustSharedStock(sku, addQty, adjustmentId)
+    try {
+      const catalog = await loadCatalog()
+      setState((current) => ({ ...current, ...catalog }))
+    } catch {
+      throw new Error(
+        "Stock change was saved in Supabase. Refresh the catalog before making another adjustment.",
+      )
+    }
   }
 
   const toggleStaffActive = (id: string) => {
@@ -1317,7 +1470,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         value={{
           ...state,
           catalogLoading,
+          categoriesError,
           addCategory,
+          refreshPurchasing,
+          purchasingLoading,
+          purchasingSaving,
+          purchasingError,
           saveSupplier,
           addPurchase,
           receivePurchase,

@@ -53,18 +53,20 @@ let writing = false
 export const catalogRevision = () => revision
 export const catalogIsWriting = () => writing
 
-async function mutateCatalog(
-  operation: () => PromiseLike<{ error: { message: string } | null }>,
-) {
+export async function mutateCatalog<T extends {
+  error: { message: string } | null
+},>(operation: () => PromiseLike<T>) {
   if (writing) throw new Error("Wait for the current product change to finish.")
   writing = true
   revision++
   try {
-    const { error } = await operation()
+    const result = await operation()
+    const { error } = result
     if (error)
       throw new Error(
         `Supabase could not confirm the product change. ${error.message}`,
       )
+    return result
   } finally {
     writing = false
     revision++

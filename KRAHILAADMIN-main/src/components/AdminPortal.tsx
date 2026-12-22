@@ -1,3 +1,11 @@
+import { verifiedAdminAccess } from "../lib/admin-access"
+import {
+  AdminMfaChallenge,
+  AdminPasswordReset,
+  AdminSecurity,
+} from "./AdminSecurity"
+import { Reports } from "./Reports"
+import { dailyCategoryTrend, filterReportOrders } from "../lib/analytics"
 import { downloadOrderDocuments } from "../lib/order-documents"
 import { DetailDrawer } from "./DetailDrawer"
 import { AdminProfile } from "./AdminProfile"
@@ -7,7 +15,7 @@ import { ProductGallery } from "./ProductGallery"
 import { AddProductModal } from "./AddProductModal"
 import { ProductEditor } from "./ProductEditor"
 import { Suppliers, Transactions } from "./Operations"
-import { FormEvent, useEffect, useState } from "react"
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { supabase } from "../lib/supabase"
 import {
   ASSETS_BASE,
@@ -19,7 +27,10 @@ import {
 import { AdminPage, Order, OrderItem, OrderStatus } from "../types"
 import { Bar, Card, Field, Kpi, OrderTable, Pair, Pill, Toggle } from "./ui"
 
-const nav: { page: AdminPage; icon: string }[] = [
+const nav: {
+  page: AdminPage
+  icon: string
+}[] = [
   { page: "Dashboard", icon: "6c0c0.svg" },
   { page: "Products", icon: "227e3.svg" },
   { page: "Inventory", icon: "f14a9.svg" },
@@ -64,48 +75,77 @@ export function AdminPortal({
   const [loggedIn, setLoggedIn] = useState(false)
   const [adminUser, setAdminUser] = useState<User | null>(null)
   const [checkingSession, setCheckingSession] = useState(true)
+  const [factorId, setFactorId] = useState<string | null>(null)
+  const [recovering, setRecovering] = useState(
+    () =>
+      new URLSearchParams(window.location.hash.slice(1)).get("type") ===
+      "recovery",
+  )
+  const [sessionError, setSessionError] = useState("")
+  const sessionRequest = useRef(0)
+  const refreshSession = useCallback(async () => {
+    const request = ++sessionRequest.current
+    try {
+      const access = await verifiedAdminAccess(supabase)
+      if (request === sessionRequest.current) {
+        setAdminUser(access.user)
+        setFactorId(access.factorId)
+        setLoggedIn(Boolean(access.user) && !access.factorId)
+        setSessionError("")
+      }
+      return access
+    } catch (error) {
+      if (request === sessionRequest.current) {
+        setLoggedIn(false)
+        setAdminUser(null)
+        setFactorId(null)
+        setSessionError(
+          error instanceof Error
+            ? error.message
+            : "Unable to verify the admin session.",
+        )
+      }
+      throw error
+    } finally {
+      if (request === sessionRequest.current) setCheckingSession(false)
+    }
+  }, [])
   useEffect(() => {
     let mounted = true
-    async function checkSession() {
-      try {
-        const { data } = await supabase.auth.getUser()
-        if (mounted) {
-          const user = data.user?.app_metadata?.role === "admin" ? data.user : null
-          setLoggedIn(Boolean(user))
-          setAdminUser(user)
-        }
-      } catch {
-        if (mounted) setLoggedIn(false)
-      } finally {
-        if (mounted) setCheckingSession(false)
-      }
-    }
-    void checkSession()
-    const { data } = supabase.auth.onAuthStateChange(() => {
-      setTimeout(checkSession, 0)
+    void refreshSession().catch(() => {})
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY") setRecovering(true)
+      setTimeout(() => {
+        if (mounted) void refreshSession().catch(() => {})
+      }, 0)
     })
     return () => {
       mounted = false
+      sessionRequest.current++
       data.subscription.unsubscribe()
     }
-  }, [])
+  }, [refreshSession])
 
   async function signIn(email: string, password: string) {
-    const { data, error } = await supabase.auth.signInWithPassword({
+    const { error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
     })
     if (error) throw error
-    if (data.user?.app_metadata?.role !== "admin") {
-      throw new Error(
-        "This account does not have permission to manage products.",
-      )
+    const access = await refreshSession()
+    if (!access.user) {
+      await supabase.auth.signOut()
+      throw new Error("This account does not have administrator permission.")
     }
-    setAdminUser(data.user)
-    setLoggedIn(true)
   }
 
-  const [role, setRole] = useState("Admin")
+  async function signOut() {
+    const result = await supabase.auth.signOut()
+    if (result.error) throw result.error
+    await refreshSession()
+  }
+
+  const role = "Admin"
   const [page, setPage] = useState<AdminPage>("Dashboard")
   const [search, setSearch] = useState("")
   const [notificationsOpen, setNotificationsOpen] = useState(false)
@@ -117,13 +157,46 @@ export function AdminPortal({
   const pendingOrdersCount = orders.filter((o) => o.status === "Pending").length
 
   if (checkingSession) return <AdminLoading />
+  if (recovering)
+    return (
+      <AdminPasswordReset
+        onCancel={async () => {
+          await signOut()
+          setRecovering(false)
+          window.history.replaceState(
+            null,
+            "",
+            window.location.pathname + window.location.search,
+          )
+        }}
+        onDone={async () => {
+          await signOut()
+          setRecovering(false)
+          window.history.replaceState(
+            null,
+            "",
+            window.location.pathname + window.location.search,
+          )
+          notify("Password updated. Sign in with your new password.")
+        }}
+      />
+    )
+  if (factorId)
+    return (
+      <AdminMfaChallenge
+        factorId={factorId}
+        onVerified={async () => {
+          await refreshSession()
+        }}
+        onCancel={signOut}
+      />
+    )
   if (loggedIn && catalogLoading) return <AdminLoading dashboard />
 
   if (!loggedIn) {
     return (
       <AdminLogin
-        role={role}
-        setRole={setRole}
+        externalError={sessionError}
         onLogin={signIn}
         onSwitchToCustomer={onSwitchToCustomer}
         notify={notify}
@@ -137,8 +210,12 @@ export function AdminPortal({
         page={page}
         role={role}
         brandName={settings.brandName}
-        profileName={adminUser?.user_metadata?.full_name || adminUser?.email || "Admin"}
-        profileImage={getImageUrl(adminUser?.user_metadata?.avatar_url || "6ab10.png")}
+        profileName={
+          adminUser?.user_metadata?.full_name || adminUser?.email || "Admin"
+        }
+        profileImage={getImageUrl(
+          adminUser?.user_metadata?.avatar_url || "6ab10.png",
+        )}
         setPage={(next) => {
           setPage(next)
           setSearch("")
@@ -197,7 +274,9 @@ export function AdminPortal({
               aria-label="Open profile"
             >
               <img
-                src={getImageUrl(adminUser?.user_metadata?.avatar_url || "6ab10.png")}
+                src={getImageUrl(
+                  adminUser?.user_metadata?.avatar_url || "6ab10.png",
+                )}
                 className="size-7 rounded-full object-cover"
                 alt={adminUser?.user_metadata?.full_name || "Admin profile"}
               />
@@ -219,7 +298,11 @@ export function AdminPortal({
           {profileOpen && (
             <div className="absolute right-4 top-12 z-40 w-48 rounded-xl border border-[#e2e2df] bg-white p-2 text-xs shadow-xl">
               <div className="px-2 py-2">
-                <b>{adminUser?.user_metadata?.full_name || adminUser?.email || "Admin"}</b>
+                <b>
+                  {adminUser?.user_metadata?.full_name ||
+                    adminUser?.email ||
+                    "Admin"}
+                </b>
                 <p className="break-all text-[#888880]">{adminUser?.email}</p>
               </div>
               <button
@@ -289,12 +372,28 @@ export function AdminPortal({
           {page === "Transactions" && <Transactions search={search} />}
           {page === "Products" && <Products search={search} notify={notify} />}
           {page === "Inventory" && (
-            <Inventory search={search} notify={notify} />
+            <Inventory
+              search={search}
+              notify={notify}
+              onPurchase={() => setPage("Suppliers")}
+            />
           )}
           {page === "Customers" && <Customers search={search} />}
           {page === "Sales" && <Sales search={search} notify={notify} />}
           {page === "Reports" && <Reports notify={notify} />}
-          {page === "Settings" && <div className="space-y-4">{adminUser && <AdminProfile key={adminUser.id} user={adminUser} onSaved={setAdminUser} />}<Settings notify={notify} /></div>}
+          {page === "Settings" && (
+            <div className="space-y-4">
+              {adminUser && (
+                <AdminProfile
+                  key={adminUser.id}
+                  user={adminUser}
+                  onSaved={setAdminUser}
+                />
+              )}
+              <AdminSecurity />
+              <Settings notify={notify} />
+            </div>
+          )}
           {page === "Staff" && <Staff search={search} notify={notify} />}
         </div>
       </main>
@@ -303,25 +402,52 @@ export function AdminPortal({
 }
 
 function AdminLogin({
-  role,
-  setRole,
+  externalError,
   onLogin,
   onSwitchToCustomer,
   notify,
 }: {
-  role: string
-  setRole: (r: string) => void
+  externalError: string
   onLogin: (email: string, password: string) => Promise<void>
   onSwitchToCustomer: () => void
   notify: (s: string) => void
 }) {
   const [show, setShow] = useState(false)
-  const [mfa, setMfa] = useState(true)
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
 
   const [signingIn, setSigningIn] = useState(false)
   const [loginError, setLoginError] = useState("")
+  const [recoveryMessage, setRecoveryMessage] = useState("")
+  const [sendingRecovery, setSendingRecovery] = useState(false)
+
+  async function recover() {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setLoginError("Enter your account email address first.")
+      return
+    }
+    if (sendingRecovery || signingIn) return
+    setSendingRecovery(true)
+    setLoginError("")
+    setRecoveryMessage("")
+    try {
+      const result = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: window.location.origin + window.location.pathname,
+      })
+      if (result.error) throw result.error
+      setRecoveryMessage(
+        "If this email has an account, check its inbox for a password reset link.",
+      )
+    } catch (error) {
+      setLoginError(
+        error instanceof Error
+          ? error.message
+          : "Unable to request a reset link.",
+      )
+    } finally {
+      setSendingRecovery(false)
+    }
+  }
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -357,17 +483,9 @@ function AdminLogin({
             Apparel Enterprise Admin Portal
           </p>
         </div>
-        <Field label="Select Access Role">
-          <select
-            className="input border-[#111] font-semibold"
-            value={role}
-            onChange={(e) => setRole(e.target.value)}
-          >
-            <option>Admin</option>
-            <option>Store Manager</option>
-            <option>Cashier</option>
-          </select>
-        </Field>
+        <p className="mb-4 text-sm text-[#555]">
+          Administrator access is assigned to your account.
+        </p>
         <Field label="Email Address">
           <input
             className="input"
@@ -376,51 +494,51 @@ function AdminLogin({
             type="email"
           />
         </Field>
-        <Field
-          label={
-            <span className="flex justify-between">
-              <span>Password</span>
-              <button
-                type="button"
-                className="text-[#3c3b6e] underline"
-                onClick={() =>
-                  notify("A recovery link has been sent to your email.")
-                }
-              >
-                Forgot Password?
-              </button>
-            </span>
-          }
-        >
+        <div className="mb-4">
+          <div className="mb-1.5 flex justify-between text-[10px] font-medium text-[#555552]">
+            <label htmlFor="admin-password">Password</label>
+            <button
+              type="button"
+              className="text-[#3c3b6e] underline"
+              disabled={sendingRecovery || signingIn}
+              onClick={() => void recover()}
+            >
+              Forgot Password?
+            </button>
+          </div>
           <div className="relative">
             <input
+              id="admin-password"
               className="input pr-10"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(event) => setPassword(event.target.value)}
               type={show ? "text" : "password"}
+              autoComplete="current-password"
             />
             <button
               type="button"
+              aria-label={show ? "Hide password" : "Show password"}
               className="absolute right-3 top-1/2 -translate-y-1/2"
               onClick={() => setShow(!show)}
             >
-              <img
-                src={`${ASSETS_BASE}/663fd.svg`}
-                className="size-4"
-                alt="Show password"
-              />
+              <img src={`${ASSETS_BASE}/663fd.svg`} className="size-4" alt="" />
             </button>
           </div>
-        </Field>
-        <div className="mb-5 flex items-center justify-between">
-          <div>
-            <p className="text-sm font-medium">Multi-Factor Authentication</p>
-            <p className="text-[11px] text-[#888880]">
-              Require biometric verify token
-            </p>
-          </div>
-          <Toggle value={mfa} onChange={setMfa} />
         </div>
+        <p className="mb-4 text-[11px] text-[#777]">
+          Enrolled authenticators require a verification code after your
+          password.
+        </p>
+        {recoveryMessage && (
+          <p role="status" className="mb-4 text-sm text-[#006b47]">
+            {recoveryMessage}
+          </p>
+        )}
+        {externalError && (
+          <p role="alert" className="mb-4 text-sm text-red-700">
+            {externalError}
+          </p>
+        )}
         {loginError && (
           <p role="alert" className="mb-4 text-sm text-red-700">
             {loginError}
@@ -429,7 +547,7 @@ function AdminLogin({
         <button
           className="primary w-full py-3.5 text-xs"
           type="submit"
-          disabled={signingIn}
+          disabled={signingIn || sendingRecovery}
         >
           {signingIn ? "Signing in…" : "Sign In to Admin Dashboard"}
         </button>
@@ -526,13 +644,22 @@ function Dashboard({
   setPage: (p: AdminPage) => void
 }) {
   const { orders, inventory, products, settings } = useStore()
-  const activeOrders = orders.filter((o) => o.status !== "Voided")
+  const operationalOrders = filterReportOrders(orders)
+  const activeOrders = operationalOrders.filter((o) => o.status !== "Voided")
   const totalRevenue = activeOrders.reduce((sum, o) => sum + o.total, 0)
   const totalUnits = activeOrders.reduce(
     (sum, o) => sum + o.items.reduce((s, it) => s + it.qty, 0),
     0,
   )
-  const avgDailyRevenue = Math.round(totalRevenue / 30)
+  const today = new Date().toISOString().slice(0, 10)
+  const firstDay = new Date(`${today}T00:00:00Z`)
+  firstDay.setUTCDate(firstDay.getUTCDate() - 29)
+  const recentOrders = filterReportOrders(activeOrders, {
+    from: firstDay.toISOString().slice(0, 10),
+    through: today,
+  })
+  const avgDailyRevenue =
+    recentOrders.reduce((sum, order) => sum + order.total, 0) / 30
   const lowStockCount = inventory.filter((i) => i.qty <= i.reorderLevel).length
 
   const categoryMap = new Map(products.map((p) => [p.id, p.category]))
@@ -551,7 +678,7 @@ function Dashboard({
   }
   for (const order of activeOrders) {
     for (const item of order.items) {
-      const cat = categoryMap.get(item.productId) || "Outerwear"
+      const cat = categoryMap.get(item.productId) || "Uncategorized / archived"
       categoryTotals[cat] =
         (categoryTotals[cat] || 0) + item.qty * item.unitPrice
     }
@@ -567,21 +694,9 @@ function Dashboard({
     .sort((a, b) => b.rev - a.rev)
     .slice(0, 4)
 
-  const maxCatRev = Math.max(...categoryStats.map((c) => c.rev), 1)
-  const trendSlots = 7
-  const trendX = [8, 90, 170, 250, 330, 415, 495]
-  const bucketTotals = Array.from(
-    { length: trendSlots },
-    () => ({}) as Record<string, number>,
-  )
-  activeOrders.forEach((order, idx) => {
-    const slot = idx % trendSlots
-    for (const item of order.items) {
-      const cat = categoryMap.get(item.productId) || "Outerwear"
-      bucketTotals[slot][cat] =
-        (bucketTotals[slot][cat] || 0) + item.qty * item.unitPrice
-    }
-  })
+  const buckets = dailyCategoryTrend(recentOrders, products, today)
+  const trendX = buckets.map((_, index) => 8 + (index * 487) / 29)
+  const bucketTotals = buckets.map((bucket) => bucket.values)
   const maxSlotRev = Math.max(
     ...bucketTotals.flatMap((b) => Object.values(b)),
     1,
@@ -596,7 +711,7 @@ function Dashboard({
     return seg
   })
 
-  const filteredOrders = orders.filter((o) =>
+  const filteredOrders = operationalOrders.filter((o) =>
     `${o.id} ${o.customerName} ${o.status} ${o.items.map((i) => i.name).join(" ")}`
       .toLowerCase()
       .includes(search.toLowerCase()),
@@ -604,25 +719,29 @@ function Dashboard({
 
   return (
     <div className="space-y-4">
+      <p className="text-[11px] text-[#666]">
+        Operational records only. Sample transactions are excluded. Order values
+        include pending orders and do not confirm payment settlement.
+      </p>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi
-          label="TOTAL REVENUE"
+          label="NON-VOID ORDER VALUE"
           value={formatMoney(totalRevenue, settings.currencySymbol).replace(
             ".00",
             "",
           )}
-          tag="+14.2%"
+          tag="Payment unverified"
           chart="a9ad3.svg"
         />
         <Kpi
-          label="TOTAL UNITS SOLD"
+          label="ORDERED UNITS"
           value={totalUnits.toLocaleString()}
-          tag="+8.6%"
+          tag="Excludes voids"
           chart="c8424.svg"
         />
         <Kpi
           label="LIVE ORDERS"
-          value={String(orders.length)}
+          value={String(operationalOrders.length)}
           tag="Synced"
           chart="9b11b.svg"
         />
@@ -645,7 +764,7 @@ function Dashboard({
         <Card className="min-h-[214px] flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <b className="text-[13px]">Daily Sales Trend (30 Days)</b>
+              <b className="text-[13px]">Daily Item Value (30 Days, UTC)</b>
               <span className="text-[11px] text-[#666]">
                 AVG{" "}
                 {formatMoney(avgDailyRevenue, settings.currencySymbol).replace(
@@ -688,12 +807,7 @@ function Dashboard({
               const pts = trendX.map((x, idx) => {
                 const slotVal = bucketTotals[idx][cat.name] || 0
                 const ratio = maxSlotRev > 0 ? slotVal / maxSlotRev : 0
-                const baseTrend =
-                  (cat.rev / maxCatRev) *
-                  (0.35 + (idx / (trendSlots - 1)) * 0.65)
-                const combined =
-                  slotVal > 0 ? ratio * 0.5 + baseTrend * 0.5 : baseTrend
-                const y = Math.round(125 - Math.min(combined, 1) * 98)
+                const y = Math.round(125 - ratio * 98)
                 return { x, y }
               })
               const lastPt = pts[pts.length - 1]
@@ -730,7 +844,7 @@ function Dashboard({
         <div className="grid gap-3">
           <Card>
             <p className="mb-2 text-[10px] text-[#555]">
-              BEST SELLING APPAREL CATEGORIES
+              APPAREL CATEGORY ITEM VALUE
             </p>
             {categoryStats.map((cat) => (
               <Bar
@@ -746,7 +860,7 @@ function Dashboard({
               viewBox="0 0 72 72"
               className="size-[72px] shrink-0"
               role="img"
-              aria-label="Revenue breakdown"
+              aria-label="Item value breakdown"
             >
               <circle
                 cx="36"
@@ -772,7 +886,7 @@ function Dashboard({
               ))}
             </svg>
             <div className="text-[9px]">
-              <p className="mb-2 text-[#555]">REVENUE BREAKDOWN</p>
+              <p className="mb-2 text-[#555]">ITEM VALUE BREAKDOWN</p>
               {donutSegments.map((seg) => (
                 <p key={seg.name}>
                   <i
@@ -789,7 +903,7 @@ function Dashboard({
       <Card>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-[13px] font-semibold">
-            Recent Orders (Live Sync)
+            Recent Operational Orders
           </h2>
           <button
             type="button"
@@ -821,6 +935,7 @@ function Products({
     inventory,
     settings,
     categories,
+    categoriesError,
     addCategory,
     addProduct,
     updateProduct,
@@ -828,6 +943,8 @@ function Products({
     locations,
     getProductTotalStock,
   } = useStore()
+  const [categorySaving, setCategorySaving] = useState(false)
+  const [categoryMessage, setCategoryMessage] = useState("")
   const [category, setCategory] = useState("All")
   const [size, setSize] = useState("All")
   const [selectedId, setSelectedId] = useState<string | null>(
@@ -905,17 +1022,39 @@ function Products({
               <option key={c}>{c}</option>
             ))}
           </select>
+          {categoriesError && (
+            <p role="alert" className="mb-2 text-red-700">
+              {categoriesError}
+            </p>
+          )}
+          {categoryMessage && (
+            <p role="status" className="mb-2">
+              {categoryMessage}
+            </p>
+          )}
           <form
             className="flex gap-1 mb-3"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault()
               const form = e.currentTarget
               const name = String(
                 new FormData(form).get("category") || "",
               ).trim()
-              if (name) {
-                addCategory(name)
+              if (!name || categorySaving) return
+              setCategorySaving(true)
+              setCategoryMessage("")
+              try {
+                await addCategory(name)
                 form.reset()
+                setCategoryMessage("Category saved in Supabase.")
+              } catch (error) {
+                setCategoryMessage(
+                  error instanceof Error
+                    ? error.message
+                    : "Unable to save category.",
+                )
+              } finally {
+                setCategorySaving(false)
               }
             }}
           >
@@ -927,7 +1066,9 @@ function Products({
               required
               maxLength={60}
             />
-            <button className="secondary">Add</button>
+            <button disabled={categorySaving} className="secondary">
+              Add
+            </button>
           </form>
           <div className="flex flex-wrap gap-1">
             {[
@@ -1294,11 +1435,16 @@ function Products({
 function Inventory({
   search,
   notify,
+  onPurchase,
 }: {
   search: string
   notify: (s: string) => void
+  onPurchase: () => void
 }) {
   const { inventory, restockInventory } = useStore()
+  const pendingStock = useRef(new Map<string, string>())
+  const [restocking, setRestocking] = useState(false)
+  const [stockMessage, setStockMessage] = useState("")
   const [warehouse, setWarehouse] = useState("All Warehouses")
   const [status, setStatus] = useState("All Statuses")
 
@@ -1316,17 +1462,30 @@ function Inventory({
     return matchesSearch && matchesWarehouse && matchesStatus
   })
 
-  const autoGeneratePO = () => {
-    lowItems.forEach((item) => restockInventory(item.sku, 30))
-    notify(
-      lowItems.length > 0
-        ? `PO-1004 fulfilled: restocked ${lowItems.length} low-stock SKUs (+30 units each).`
-        : "All SKUs are already above reorder levels.",
-    )
+  async function restock(sku: string) {
+    if (restocking) return
+    setRestocking(true)
+    setStockMessage("")
+    try {
+      const requestId = pendingStock.current.get(sku) || crypto.randomUUID()
+      pendingStock.current.set(sku, requestId)
+      await restockInventory(sku, 10, requestId)
+      pendingStock.current.delete(sku)
+      setStockMessage(`Supabase confirmed ${sku} stock adjustment (+10 units).`)
+    } catch (error) {
+      setStockMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to confirm stock adjustment.",
+      )
+    } finally {
+      setRestocking(false)
+    }
   }
 
   return (
     <div className="space-y-4">
+      {stockMessage && <p role="status">{stockMessage}</p>}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#ed8b00] bg-[#fff3cf] p-3 text-[10px]">
         <div className="flex gap-3">
           <img src={`${ASSETS_BASE}/79a32.svg`} className="size-4" alt="" />
@@ -1334,17 +1493,17 @@ function Inventory({
             <b>Low Stock Alert</b>
             <p className="text-[9px] text-[#555]">
               There are currently {lowItems.length} SKUs trending below reorder
-              levels. Auto-generating a PO restocks them immediately on both
-              Admin and Customer Storefront.
+              levels. Create a purchase order with a supplier, then receive it
+              when the goods arrive to update shared stock.
             </p>
           </div>
         </div>
         <button
           type="button"
           className="secondary border-[#ed8b00] text-[#d96900]"
-          onClick={autoGeneratePO}
+          onClick={onPurchase}
         >
-          Auto-Generate PO (+30)
+          Create Purchase Order
         </button>
       </div>
       <div className="flex flex-wrap justify-between gap-2">
@@ -1426,10 +1585,8 @@ function Inventory({
                     <td>
                       <button
                         type="button"
-                        onClick={() => {
-                          restockInventory(r.sku, 10)
-                          notify(`Restocked ${r.sku} (+10 units).`)
-                        }}
+                        disabled={restocking}
+                        onClick={() => void restock(r.sku)}
                         className="rounded border border-[#e2e2df] px-2 py-1 text-[9px] font-semibold text-[#006b47] hover:bg-[#e8f4ec]"
                       >
                         +10 Restock
@@ -1979,276 +2136,6 @@ function Sales({
           </DetailDrawer>
         )}
       </div>
-    </div>
-  )
-}
-
-function Reports({ notify }: { notify: (s: string) => void }) {
-  const { orders, products, settings } = useStore()
-  const [category, setCategory] = useState("Sales & Rev Reports")
-  const [activeRange, setActiveRange] = useState("")
-
-  const filteredOrders = orders.filter((o) => {
-    if (!activeRange) return true
-    const parsed = new Date(o.createdAt)
-    if (Number.isNaN(parsed.getTime())) return true
-    const iso = parsed.toISOString().slice(0, 10)
-    return iso >= activeRange
-  })
-
-  const activeOrders = filteredOrders.filter((o) => o.status !== "Voided")
-  const categoryMap = new Map(products.map((p) => [p.id, p.category]))
-
-  const sizeCounts: Record<string, number> = {
-    M: 0,
-    S: 0,
-    L: 0,
-    XL: 0,
-  }
-  let totalSizeQty = 0
-  for (const order of activeOrders) {
-    for (const item of order.items) {
-      const sz = item.size.toUpperCase()
-      const key = sz.includes("XL")
-        ? "XL"
-        : sz.includes("M")
-          ? "M"
-          : sz.includes("S") && !sz.includes("XS")
-            ? "S"
-            : sz.includes("L")
-              ? "L"
-              : "M"
-      sizeCounts[key] = (sizeCounts[key] || 0) + item.qty
-      totalSizeQty += item.qty
-    }
-  }
-  const sizeLabels: Record<string, string> = {
-    M: "Medium (M)",
-    S: "Small (S)",
-    L: "Large (L)",
-    XL: "Extra Large (XL)",
-  }
-  const topSizes = ["M", "S", "L", "XL"].map((k) => ({
-    label: sizeLabels[k],
-    pct:
-      totalSizeQty > 0
-        ? Math.round(((sizeCounts[k] || 0) / totalSizeQty) * 100)
-        : 0,
-  }))
-
-  const voidedCount = filteredOrders.filter((o) => o.status === "Voided").length
-  const returnsRate =
-    filteredOrders.length > 0
-      ? ((voidedCount / filteredOrders.length) * 100).toFixed(1)
-      : "0.0"
-
-  const slots = 8
-  const xCoords = [10, 95, 180, 265, 350, 435, 520, 605]
-  const outerwearBuckets = Array(slots).fill(0)
-  const denimBuckets = Array(slots).fill(0)
-  activeOrders.forEach((order, idx) => {
-    const slot = idx % slots
-    for (const item of order.items) {
-      const cat = categoryMap.get(item.productId) || "Outerwear"
-      const rev = item.qty * item.unitPrice
-      if (cat === "Denim") denimBuckets[slot] += rev
-      else outerwearBuckets[slot] += rev
-    }
-  })
-  const maxTrend = Math.max(...outerwearBuckets, ...denimBuckets, 1)
-  const toPoints = (buckets: number[], floorBias: number) =>
-    xCoords
-      .map((x, i) => {
-        const val = buckets[i] / maxTrend
-        const y = Math.round(
-          145 -
-            Math.min(val * 0.75 + floorBias * (i / (slots - 1)) * 0.25, 1) *
-              115,
-        )
-        return `${x},${y}`
-      })
-      .join(" ")
-
-  const filtersCount =
-    (activeRange ? 1 : 0) + (category !== "Sales & Rev Reports" ? 1 : 0) + 1
-
-  const download = (kind: string) => {
-    const csvRows = [
-      "OrderID,Customer,Channel,Status,Total",
-      ...filteredOrders.map(
-        (o) =>
-          `${o.id},"${o.customerName}",${o.channel},${o.status},${o.total}`,
-      ),
-    ].join("\n")
-    const content =
-      kind === "CSV"
-        ? csvRows
-        : `${settings.brandName} ${kind} Report\nGenerated ${new Date().toLocaleDateString()}\nOrders: ${filteredOrders.length}`
-    const blob = new Blob([content], { type: "text/plain" })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = `krahila-report.${kind === "CSV" ? "csv" : "txt"}`
-    a.click()
-    URL.revokeObjectURL(url)
-    notify(`${kind} report downloaded.`)
-  }
-
-  return (
-    <div className="grid gap-4 lg:grid-cols-[170px_1fr]">
-      <aside>
-        <p className="label">REPORT CATEGORIES</p>
-        {[
-          "Sales & Rev Reports",
-          "Collection Performance",
-          "Seasonal Trends",
-          "Returns & Defect Analysis",
-          "Size Demands Analytics",
-        ].map((c) => (
-          <button
-            type="button"
-            key={c}
-            onClick={() => setCategory(c)}
-            className={`mb-1 w-full rounded-md px-2 py-2 text-left text-[10px] ${
-              category === c
-                ? "border border-[#e2e2df] bg-white font-semibold"
-                : ""
-            }`}
-          >
-            {c}
-          </button>
-        ))}
-        <hr className="my-4 border-[#e2e2df]" />
-        <p className="label">BULK ACTIONS</p>
-        <button
-          type="button"
-          className="secondary mb-2 w-full"
-          onClick={() => download("PDF")}
-        >
-          Download Summary Report
-        </button>
-        <button
-          type="button"
-          className="secondary w-full"
-          onClick={() => download("CSV")}
-        >
-          Export Clean CSV
-        </button>
-      </aside>
-      <section>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-2">
-            <span className="text-[#555]">Active Range:</span>
-            <input
-              type="date"
-              value={activeRange}
-              onChange={(e) => setActiveRange(e.target.value)}
-              className="rounded-md border border-[#e2e2df] bg-white px-2.5 py-1 text-[11px] text-[#111]"
-            />
-            {activeRange && (
-              <button
-                type="button"
-                onClick={() => setActiveRange("")}
-                className="text-[10px] text-[#666] underline"
-              >
-                Clear
-              </button>
-            )}
-          </div>
-          <span className="rounded-md border border-[#e2e2df] bg-white px-3 py-1 text-[10px] text-[#333]">
-            Filters applied: {filtersCount}
-          </span>
-        </div>
-        <Card>
-          <h2 className="font-semibold">
-            Collection Performance Trends (Sales over Time)
-          </h2>
-          <p className="text-[9px] text-[#888]">
-            Monitoring revenue streams across {activeOrders.length} active order
-            {activeOrders.length === 1 ? "" : "s"}
-          </p>
-          <div className="mt-3 flex items-center gap-4 text-[11px] text-[#333]">
-            <span className="flex items-center gap-1.5">
-              <span className="inline-block h-0.5 w-4 bg-[#006b47]" />
-              Outerwear &amp; Core
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="inline-block h-0.5 w-4 bg-[#3c3b6e]" />
-              Denim
-            </span>
-          </div>
-          <svg
-            viewBox="0 0 620 160"
-            className="mt-3 h-[170px] w-full"
-            role="img"
-            aria-label="Sales over time"
-          >
-            {[20, 52, 84, 116, 148].map((y) => (
-              <line
-                key={y}
-                x1="10"
-                y1={y}
-                x2="605"
-                y2={y}
-                stroke="#ecece8"
-                strokeWidth="1"
-              />
-            ))}
-            <polyline
-              fill="none"
-              stroke="#006b47"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              points={toPoints(outerwearBuckets, 0.8)}
-            />
-            <polyline
-              fill="none"
-              stroke="#3c3b6e"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              points={toPoints(denimBuckets, 0.5)}
-            />
-          </svg>
-        </Card>
-        <div className="mt-4 grid gap-4 md:grid-cols-[1.6fr_1fr]">
-          <Card>
-            <h3 className="label font-semibold text-[#111]">
-              TOP SELLING SIZES
-            </h3>
-            {topSizes.map((x) => (
-              <Bar
-                label={x.label}
-                value={x.pct}
-                color="#006b47"
-                key={x.label}
-              />
-            ))}
-          </Card>
-          <Card>
-            <h3 className="label font-semibold text-[#111]">
-              RETURNS RATE STATUS
-            </h3>
-            <b className="text-2xl text-red-600">{returnsRate}%</b>
-            <p className="mt-1 text-[9px] text-[#777]">
-              {voidedCount === 0
-                ? "No voided or returned orders in range"
-                : `${voidedCount} voided order${
-                    voidedCount === 1 ? "" : "s"
-                  } out of ${filteredOrders.length}`}
-            </p>
-            <hr className="my-3 border-[#e2e2df]" />
-            <p className="label">MAIN CAUSE</p>
-            <p className="text-[10px]">
-              <i className="mr-2 inline-block size-1.5 rounded-full bg-red-600" />
-              {voidedCount === 0
-                ? "No return issues recorded"
-                : "Voided / cancelled order items"}
-            </p>
-          </Card>
-        </div>
-      </section>
     </div>
   )
 }
