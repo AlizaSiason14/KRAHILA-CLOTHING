@@ -321,7 +321,7 @@ export function AdminSecurity() {
           </p>
           <img
             className="my-3 size-48"
-            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(enrollment.qr_code)}`}
+            src={enrollment.qr_code}
             alt="Authenticator setup QR code"
           />
           <Field label="Manual setup key">

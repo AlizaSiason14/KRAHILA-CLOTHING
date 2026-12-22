@@ -263,6 +263,7 @@ with sync_playwright() as playwright:
     nav(page, 'Settings')
     nav(page, 'Set up authenticator')
     expect(page.get_by_label('Manual setup key', exact=True)).to_have_value('SYNTHETICSETUPKEY')
+    page.wait_for_function("() => { const image = document.querySelector('img[alt=\"Authenticator setup QR code\"]'); return image && image.complete && image.naturalWidth > 0 }")
     page.get_by_label('Verification code', exact=True).fill('000000')
     nav(page, 'Verify authenticator')
     expect(page.get_by_role('alert')).to_contain_text('Invalid verification code')
