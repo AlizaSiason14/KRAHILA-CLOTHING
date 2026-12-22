@@ -1,3 +1,4 @@
+import { DailyItemValueChart } from "./DailyItemValueChart"
 import { verifiedAdminAccess } from "../lib/admin-access"
 import {
   AdminMfaChallenge,
@@ -715,12 +716,6 @@ function Dashboard({
     }))
 
   const buckets = dailyCategoryTrend(recentOrders, products, today)
-  const trendX = buckets.map((_, index) => 8 + (index * 577) / 29)
-  const bucketTotals = buckets.map((bucket) => bucket.values)
-  const maxSlotRev = Math.max(
-    ...bucketTotals.flatMap((b) => Object.values(b)),
-    1,
-  )
   const donutRadius = 26
   const donutCircumference = 2 * Math.PI * donutRadius
   let donutOffset = 0
@@ -795,74 +790,11 @@ function Dashboard({
               </span>
             </div>
           </div>
-          <svg
-            viewBox="0 0 600 135"
-            className="mt-3 h-[145px] w-full"
-            role="img"
-            aria-label="Daily sales trend"
-          >
-            {[15, 43, 71, 99, 127].map((y) => (
-              <line
-                key={y}
-                x1="8"
-                y1={y}
-                x2="585"
-                y2={y}
-                stroke="#ecece8"
-                strokeWidth="1"
-              />
-            ))}
-            {categoryStats.map((cat) => {
-              const pts = trendX.map((x, idx) => {
-                const slotVal = bucketTotals[idx][cat.name] || 0
-                const ratio = maxSlotRev > 0 ? slotVal / maxSlotRev : 0
-                const y = Math.round(125 - ratio * 98)
-                return { x, y }
-              })
-              const lastPt = pts[pts.length - 1]
-              return (
-                <g key={cat.name}>
-                  <polyline
-                    fill="none"
-                    stroke={cat.color}
-                    strokeWidth="2.3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    points={pts.map((p) => `${p.x},${p.y}`).join(" ")}
-                  />
-                  <circle
-                    cx={lastPt.x}
-                    cy={lastPt.y}
-                    r="3.5"
-                    fill={cat.color}
-                  />
-                </g>
-              )
-            })}
-          </svg>
-          <div className="mt-3 border-t border-[#e2e2df] pt-3">
-            <p className="mb-2 text-[10px] font-semibold text-[#555]">
-              CATEGORY LEGEND
-            </p>
-            <ul
-              aria-label="Daily item value legend"
-              className="grid min-w-0 gap-x-4 gap-y-2 text-[11px] text-[#333] sm:grid-cols-2"
-            >
-              {categoryStats.map((category) => (
-                <li
-                  key={category.name}
-                  className="flex min-w-0 items-start gap-2"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="mt-1.5 h-0.5 w-5 shrink-0 rounded-full"
-                    style={{ backgroundColor: category.color }}
-                  />
-                  <span className="min-w-0 break-words">{category.name}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
+          <DailyItemValueChart
+            days={buckets}
+            categories={categoryStats}
+            currencySymbol={settings.currencySymbol}
+          />
         </Card>
         <div className="grid gap-3">
           <Card>
