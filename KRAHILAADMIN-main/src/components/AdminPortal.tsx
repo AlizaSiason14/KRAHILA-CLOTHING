@@ -689,13 +689,18 @@ function Dashboard({
       name,
       rev,
       pct: totalCatRev > 0 ? Math.round((rev / totalCatRev) * 100) : 0,
-      color: categoryColors[name] || "#006b47",
     }))
     .sort((a, b) => b.rev - a.rev)
     .slice(0, 4)
+    .map((category, index) => ({
+      ...category,
+      color:
+        categoryColors[category.name] ||
+        ["#7c3f65", "#007c91", "#a84632", "#526334"][index],
+    }))
 
   const buckets = dailyCategoryTrend(recentOrders, products, today)
-  const trendX = buckets.map((_, index) => 8 + (index * 487) / 29)
+  const trendX = buckets.map((_, index) => 8 + (index * 577) / 29)
   const bucketTotals = buckets.map((bucket) => bucket.values)
   const maxSlotRev = Math.max(
     ...bucketTotals.flatMap((b) => Object.values(b)),
@@ -774,17 +779,6 @@ function Dashboard({
                 / DAY
               </span>
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-4 text-[11px] text-[#333]">
-              {categoryStats.map((cat) => (
-                <span key={cat.name} className="flex items-center gap-1.5">
-                  <span
-                    className="inline-block size-2.5 rounded-full"
-                    style={{ backgroundColor: cat.color }}
-                  />
-                  {cat.name} ({cat.pct}%)
-                </span>
-              ))}
-            </div>
           </div>
           <svg
             viewBox="0 0 600 135"
@@ -827,19 +821,33 @@ function Dashboard({
                     r="3.5"
                     fill={cat.color}
                   />
-                  <text
-                    x={lastPt.x + 10}
-                    y={lastPt.y + 3}
-                    fill={cat.color}
-                    fontSize="11"
-                    fontWeight="600"
-                  >
-                    {cat.name}
-                  </text>
                 </g>
               )
             })}
           </svg>
+          <div className="mt-3 border-t border-[#e2e2df] pt-3">
+            <p className="mb-2 text-[10px] font-semibold text-[#555]">
+              CATEGORY LEGEND
+            </p>
+            <ul
+              aria-label="Daily item value legend"
+              className="grid min-w-0 gap-x-4 gap-y-2 text-[11px] text-[#333] sm:grid-cols-2"
+            >
+              {categoryStats.map((category) => (
+                <li
+                  key={category.name}
+                  className="flex min-w-0 items-start gap-2"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="mt-1.5 h-0.5 w-5 shrink-0 rounded-full"
+                    style={{ backgroundColor: category.color }}
+                  />
+                  <span className="min-w-0 break-words">{category.name}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         </Card>
         <div className="grid gap-3">
           <Card>
