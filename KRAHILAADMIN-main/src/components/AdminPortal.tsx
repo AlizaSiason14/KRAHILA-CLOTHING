@@ -222,8 +222,14 @@ export function AdminPortal({
         }}
         onSwitchToCustomer={onSwitchToCustomer}
       />
-      <main className="min-h-dvh md:ml-[184px]">
-        <header className="sticky top-0 z-20 flex h-[51px] items-center justify-between border-b border-[#e2e2df] bg-white px-4 md:px-6">
+      <main
+        className={`min-h-dvh md:ml-[184px] ${
+          page === "Sales"
+            ? "xl:flex xl:h-dvh xl:min-h-0 xl:flex-col xl:overflow-hidden"
+            : ""
+        }`}
+      >
+        <header className="sticky top-0 z-20 flex h-[51px] shrink-0 items-center justify-between border-b border-[#e2e2df] bg-white px-4 md:px-6">
           <div className="flex items-center gap-3">
             <h1 className="text-[18px] font-bold">{titles[page]}</h1>
             <span className="hidden rounded-full bg-[#e8f4ec] px-2 py-0.5 text-[9px] font-semibold text-[#006b47] sm:inline-block">
@@ -354,14 +360,23 @@ export function AdminPortal({
           ))}
         </div>
 
-        <div className="p-4 md:p-6">
+        <div
+          className={`p-4 md:p-6 ${
+            page === "Sales"
+              ? "xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:overflow-hidden"
+              : ""
+          }`}
+        >
           {ordersError && (
-            <p role="alert" className="card mb-4 text-red-700">
+            <p role="alert" className="card mb-4 shrink-0 text-red-700">
               Supabase transactions · {ordersError}
             </p>
           )}
           {(ordersLoading || ordersSaving) && (
-            <p role="status" className="mb-3 text-xs">
+            <p
+              role="status"
+              className={`mb-3 text-xs ${page === "Sales" ? "xl:sr-only" : ""}`}
+            >
               Syncing transactions with Supabase…
             </p>
           )}
@@ -1761,6 +1776,7 @@ function Sales({
     placeOrder,
     updateOrderStatus,
     ordersSaving,
+    ordersLoading,
   } = useStore()
   const [selectedProdId, setSelectedProdId] = useState(products[0]?.id || "")
   const activeProd =
@@ -1870,8 +1886,8 @@ function Sales({
   ]
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[326px_1fr]">
-      <Card>
+    <div className="grid min-w-0 gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[326px_minmax(0,1fr)] xl:items-start">
+      <Card className="xl:min-h-0 xl:max-h-full xl:overflow-y-auto xl:overscroll-contain">
         <h2 className="mb-4 text-sm font-semibold">New Customer Order (POS)</h2>
         <Field label="CUSTOMER NAME">
           <input
@@ -2038,10 +2054,18 @@ function Sales({
         </button>
       </Card>
 
-      <div className="space-y-4">
-        <Card>
-          <h2 className="mb-3 text-sm font-semibold">Order Registry</h2>
+      <div className="min-w-0 xl:flex xl:h-full xl:min-h-0 xl:flex-col">
+        <Card className="flex min-h-0 flex-col xl:h-full">
+          <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold">Order Registry</h2>
+            {(ordersLoading || ordersSaving) && (
+              <span aria-hidden="true" className="text-[10px] text-[#777]">
+                Syncing…
+              </span>
+            )}
+          </div>
           <OrderTable
+            scrollable
             orders={filteredOrders}
             currencySymbol={settings.currencySymbol}
             selectedOrderId={activeOrder?.id}

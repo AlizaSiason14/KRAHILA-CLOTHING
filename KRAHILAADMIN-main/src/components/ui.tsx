@@ -160,16 +160,29 @@ export function OrderTable({
   currencySymbol = "₱",
   selectedOrderId,
   onSelect,
+  scrollable = false,
 }: {
   orders: Order[]
   currencySymbol?: string
   selectedOrderId?: string
   onSelect?: (order: Order) => void
+  scrollable?: boolean
 }) {
   return (
-    <div className="overflow-x-auto">
+    <div
+      role={scrollable ? "region" : undefined}
+      aria-label={scrollable ? "Scrollable order registry" : undefined}
+      tabIndex={scrollable ? 0 : undefined}
+      className={`overflow-x-auto ${
+        scrollable
+          ? "min-h-0 max-h-[65dvh] flex-1 overflow-y-auto overscroll-contain xl:max-h-none"
+          : ""
+      }`}
+    >
       <table className="data-table">
-        <thead>
+        <thead
+          className={scrollable ? "sticky top-0 z-10 bg-[#f4f4f2]" : undefined}
+        >
           <tr>
             <th>ORDER ID</th>
             <th>CUSTOMER</th>
