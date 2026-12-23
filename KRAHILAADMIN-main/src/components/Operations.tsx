@@ -244,12 +244,23 @@ export function Suppliers({ search }: { search: string }) {
       .toLowerCase()
       .includes(search.toLowerCase()),
   )
-  const historyRows = purchases.filter(purchase => {
-    const variant = inventory.find(item => item.sku === purchase.sku)
-    const supplier = suppliers.find(item => item.id === purchase.supplierId)
-    return `${purchase.id} ${purchase.sku} ${supplier?.name ?? ""} ${variant?.productName ?? ""}`.toLowerCase().includes(search.toLowerCase())
-  }).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-  const received = purchases.filter((purchase) => purchase.receivedAt)
+  const historyRows = purchases
+    .filter((purchase) => {
+      const variant = inventory.find((item) => item.sku === purchase.sku)
+      const supplier = suppliers.find((item) => item.id === purchase.supplierId)
+      return `${purchase.id} ${purchase.sku} ${supplier?.name ?? ""} ${variant?.productName ?? ""}`
+        .toLowerCase()
+        .includes(search.toLowerCase())
+    })
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+  const isSamplePurchase = (purchase: { supplierId: string }) =>
+    purchase.supplierId === "00000000-0000-4000-8000-000000002026"
+  const operationalPurchases = purchases.filter(
+    (purchase) => !isSamplePurchase(purchase),
+  )
+  const received = operationalPurchases.filter(
+    (purchase) => purchase.receivedAt,
+  )
   const spend = received.reduce(
     (sum, purchase) => sum + purchase.quantity * purchase.unitCost,
     0,
@@ -355,7 +366,7 @@ export function Suppliers({ search }: { search: string }) {
         <Card>
           <p>Open purchases</p>
           <strong className="text-xl">
-            {purchases.length - received.length}
+            {operationalPurchases.length - received.length}
           </strong>
         </Card>
         <Card>
@@ -364,7 +375,9 @@ export function Suppliers({ search }: { search: string }) {
         </Card>
         <Card>
           <p>Received value</p>
-          <strong className="text-xl">{formatMoney(spend, settings.currencySymbol)}</strong>
+          <strong className="text-xl">
+            {formatMoney(spend, settings.currencySymbol)}
+          </strong>
         </Card>
       </div>
       <button
@@ -533,6 +546,10 @@ export function Suppliers({ search }: { search: string }) {
       </Card>
       <Card>
         <h2 className="font-bold mb-3">Purchase history</h2>
+        <p className="mb-3 text-xs text-[#666]">
+          Sample history uses estimated costs and dates from sample sales. It
+          does not affect real costs, purchasing totals, or stock.
+        </p>
         <div className="overflow-auto">
           <table className="data-table">
             <thead>
@@ -553,23 +570,36 @@ export function Suppliers({ search }: { search: string }) {
               {historyRows.map((purchase) => (
                 <tr key={purchase.id}>
                   <td>
-                    {
-                      suppliers.find(
-                        (supplier) => supplier.id === purchase.supplierId,
-                      )?.name || `Supplier ${purchase.supplierId}`
-                    }
+                    {suppliers.find(
+                      (supplier) => supplier.id === purchase.supplierId,
+                    )?.name || `Supplier ${purchase.supplierId}`}
                   </td>
                   <td>
                     <b>{purchase.sku}</b>
-                    <p className="text-xs text-[#666]">{inventory.find(item => item.sku === purchase.sku)?.productName || "No matching inventory variant"}</p>
+                    <p className="text-xs text-[#666]">
+                      {inventory.find((item) => item.sku === purchase.sku)
+                        ?.productName || "No matching inventory variant"}
+                    </p>
                     <p className="text-[10px] text-[#777]">PO {purchase.id}</p>
                   </td>
                   <td>{purchase.quantity}</td>
-                  <td>{formatMoney(purchase.quantity * purchase.unitCost, settings.currencySymbol)}</td>
+                  <td>
+                    {formatMoney(
+                      purchase.quantity * purchase.unitCost,
+                      settings.currencySymbol,
+                    )}
+                  </td>
                   <td>{new Date(purchase.createdAt).toLocaleDateString()}</td>
                   <td>
-                    {purchase.receivedAt ? (
-                      <>Received<p className="text-xs text-[#666]">{new Date(purchase.receivedAt).toLocaleDateString()}</p></>
+                    {isSamplePurchase(purchase) ? (
+                      "Sample history · no stock change"
+                    ) : purchase.receivedAt ? (
+                      <>
+                        Received
+                        <p className="text-xs text-[#666]">
+                          {new Date(purchase.receivedAt).toLocaleDateString()}
+                        </p>
+                      </>
                     ) : (
                       <button
                         className="primary"
@@ -590,7 +620,17 @@ export function Suppliers({ search }: { search: string }) {
             </tbody>
           </table>
         </div>
-        {!historyRows.length && <p role="status" className="py-4">{purchasingLoading ? "Loading purchase history…" : purchasingError ? "Purchase history could not be verified. Refresh after resolving the connection error." : search ? "No purchases match your search." : "No purchase orders yet."}</p>}
+        {!historyRows.length && (
+          <p role="status" className="py-4">
+            {purchasingLoading
+              ? "Loading purchase history…"
+              : purchasingError
+                ? "Purchase history could not be verified. Refresh after resolving the connection error."
+                : search
+                  ? "No purchases match your search."
+                  : "No purchase orders yet."}
+          </p>
+        )}
       </Card>
     </div>
   )

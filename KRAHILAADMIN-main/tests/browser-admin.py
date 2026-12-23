@@ -318,6 +318,17 @@ with sync_playwright() as playwright:
     backend.fail_history = False
     nav(page, 'Retry purchasing')
     expect(card.get_by_text('₱12.50', exact=True)).to_be_visible()
+    # Synthetic historical purchases must never change real inventory cost or expose receipt actions.
+    backend.purchases.append({'id': 'sample-history-test', 'supplier_id': '00000000-0000-4000-8000-000000002026', 'sku': 'SKU1', 'quantity': 1000, 'unit_cost': 9999, 'created_at': '2026-02-01T00:00:00Z', 'received_at': '2026-02-01T00:00:00Z'})
+    nav(page, 'Suppliers')
+    nav(page, 'Refresh purchasing')
+    sample_row = page.locator('tr').filter(has_text='PO sample-history-test')
+    expect(sample_row).to_contain_text('Sample history · no stock change')
+    expect(sample_row.get_by_role('button', name='Receive stock')).to_have_count(0)
+    nav(page, 'Inventory')
+    expect(card.get_by_text('₱12.50', exact=True)).to_be_visible()
+    assert backend.inventory[0]['qty'] == 41
+    backend.purchases.pop()
     print('PASS inventory receipt costs, real sales counts, shared edit confirmation/errors, mobile cards, history search and retry', flush=True)
     # Authenticator enrollment is only enabled after provider verification.
     nav(page, 'Settings')

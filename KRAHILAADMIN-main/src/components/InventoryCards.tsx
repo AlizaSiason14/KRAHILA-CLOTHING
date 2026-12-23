@@ -46,7 +46,13 @@ export function InventoryCards({
       {historyError && (
         <p role="status" className="text-xs text-amber-800">
           Receipt costs could not be verified: {historyError}
-          <button className="secondary ml-2" disabled={historyLoading} onClick={() => void refreshPurchasing()}>Retry purchasing</button>
+          <button
+            className="secondary ml-2"
+            disabled={historyLoading}
+            onClick={() => void refreshPurchasing()}
+          >
+            Retry purchasing
+          </button>
         </p>
       )}
       {ordersError && (
@@ -64,7 +70,10 @@ export function InventoryCards({
           const status = getStockStatus(qty, minimum)
           const skus = new Set(variants.map((row) => row.sku))
           const receipts = purchases.filter(
-            (purchase) => purchase.receivedAt && skus.has(purchase.sku),
+            (purchase) =>
+              purchase.receivedAt &&
+              skus.has(purchase.sku) &&
+              purchase.supplierId !== "00000000-0000-4000-8000-000000002026",
           )
           const receivedQty = receipts.reduce(
             (sum, purchase) => sum + purchase.quantity,
@@ -164,11 +173,13 @@ export function InventoryCards({
               <div className="mt-5 grid grid-cols-3 gap-3 text-center">
                 <div>
                   <strong className="text-xs">
-                    {historyError ? "Unavailable" : cost === null
-                      ? historyLoading
-                        ? "Loading…"
-                        : "Not recorded"
-                      : formatMoney(cost, settings.currencySymbol)}
+                    {historyError
+                      ? "Unavailable"
+                      : cost === null
+                        ? historyLoading
+                          ? "Loading…"
+                          : "Not recorded"
+                        : formatMoney(cost, settings.currencySymbol)}
                   </strong>
                   <p className="mt-1 text-[10px] text-[#777]">
                     Avg received cost
@@ -278,15 +289,24 @@ function StockAdjustment({
       setError("Enter a nonnegative whole quantity.")
       return
     }
-    const variant = variants.find(item => item.sku === selectedSku)
-    if (!variant) { setError("This variant is no longer available. Select another variant."); return }
+    const variant = variants.find((item) => item.sku === selectedSku)
+    if (!variant) {
+      setError("This variant is no longer available. Select another variant.")
+      return
+    }
     setSaving(true)
     setError("")
     try {
       await onSave(variant, value)
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Supabase could not confirm this stock adjustment.")
-    } finally { setSaving(false) }
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Supabase could not confirm this stock adjustment.",
+      )
+    } finally {
+      setSaving(false)
+    }
   }
   return (
     <form
@@ -300,7 +320,9 @@ function StockAdjustment({
           value={selectedSku}
           disabled={saving}
           onChange={(event) => {
-            const variant = variants.find(item => item.sku === event.target.value)
+            const variant = variants.find(
+              (item) => item.sku === event.target.value,
+            )
             if (!variant) return
             setSelectedSku(variant.sku)
             setQuantity(String(variant.qty))
@@ -308,7 +330,10 @@ function StockAdjustment({
           }}
         >
           {variants.map((variant) => (
-            <option key={`${variant.sku}-${variant.warehouse}`} value={variant.sku}>
+            <option
+              key={`${variant.sku}-${variant.warehouse}`}
+              value={variant.sku}
+            >
               {variant.size} · {variant.color} · {variant.warehouse} (
               {variant.qty} in stock)
             </option>
@@ -328,7 +353,8 @@ function StockAdjustment({
         />
       </Field>
       <p className="mb-3 text-xs text-[#777]">
-        Manual count adjustments are saved to shared inventory after Supabase confirms the change. This does not create a supplier purchase.
+        Manual count adjustments are saved to shared inventory after Supabase
+        confirms the change. This does not create a supplier purchase.
       </p>
       {error && (
         <p role="alert" className="mb-3 text-xs text-red-700">
@@ -336,8 +362,15 @@ function StockAdjustment({
         </p>
       )}
       <div className="flex gap-2">
-        <button className="primary" disabled={saving}>{saving ? "Saving…" : "Save stock"}</button>
-        <button className="secondary" type="button" disabled={saving} onClick={onCancel}>
+        <button className="primary" disabled={saving}>
+          {saving ? "Saving…" : "Save stock"}
+        </button>
+        <button
+          className="secondary"
+          type="button"
+          disabled={saving}
+          onClick={onCancel}
+        >
           Cancel
         </button>
       </div>
