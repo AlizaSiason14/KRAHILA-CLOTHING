@@ -12,7 +12,7 @@ export default async function AccountPage() {
   let orderError = ''
   if (session) {
     try {
-      orders = await customerOrders(session.supabase, session.user.email!)
+      orders = await customerOrders(session.supabase, session.user.id)
     } catch {
       orderError = 'Unable to load your orders from Supabase. Please refresh to retry.'
     }
@@ -36,6 +36,7 @@ export default async function AccountPage() {
           <h3 className="font-semibold">{order.id}</h3>
           <p>Placed {order.placed} · {order.status}</p>
           <p>₱{order.total.toLocaleString('en-PH')} · {order.paymentMethod}</p>
+          {order.items.map((item, index) => <p key={`${item.sku}-${index}`}>{item.quantity} × {item.name} · {item.size} · {item.color} · {item.sku}</p>)}
           <p>{order.items.reduce((sum, item) => sum + item.quantity, 0)} pieces</p>
         </article>)}
       </div>

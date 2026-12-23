@@ -83,8 +83,19 @@ class Backend:
         if path == '/rest/v1/rpc/save_catalog_product':
             if self.fail_catalog: return fail('Catalog save rejected')
             self.products = [value for value in self.products if value['id'] != body['product']['id']]+[body['product']]
-            self.inventory = [value for value in self.inventory if value['product_id'] != body['product']['id']]+body['variants']
+            self.inventory = [value for value in self.inventory if value['sku'] not in [variant['sku'] for variant in body['variants']]]+body['variants']
             return ok(None)
+        if path == '/rest/v1/rpc/create_sales_order':
+            details = body['details']
+            items = [{**item, 'sku': 'TEST-'+item['size'], 'name': 'Test shirt', 'unitPrice': 100, 'image': ''} for item in body['requested_items']]
+            subtotal = sum(item['qty']*item['unitPrice'] for item in items)
+            order = {'id': 'SALE-'+body['request_id'], 'customer_name': details['customerName'], 'customer_email': details['customerEmail'], 'shipping_address': details['shippingAddress'], 'phone': details['phone'], 'items': items, 'subtotal': subtotal, 'tax': subtotal*.12, 'total': subtotal*1.12, 'payment_method': details['paymentMethod'], 'status': 'Delivered', 'channel': details['channel'], 'created_at': '2026-12-23T00:00:00Z'}
+            self.pending_orders.append((route, order))
+            return
+        if path == '/rest/v1/rpc/set_sales_order_status':
+            order = next(value for value in self.orders if value['id'] == body['order_id'])
+            order['status'] = body['new_status']
+            return ok(order)
         if path == '/rest/v1/products': return ok(self.products)
         if path == '/rest/v1/inventory': return ok(self.inventory)
         if path == '/rest/v1/categories': return ok([{'name': name} for name in self.categories])
@@ -423,7 +434,7 @@ with sync_playwright() as playwright:
     expect(page.get_by_role('button', name='Add Item to Basket', exact=True)).to_be_disabled()
     expect(page.get_by_role('button', name='Clear', exact=True)).to_be_disabled()
     backend.orders.insert(0, submitted)
-    route.fulfill(status=200, json={'id': submitted['id']})
+    route.fulfill(status=200, json=submitted)
     expect(page.get_by_role('heading', name='Order details · '+submitted['id'], exact=True)).to_be_visible()
     page.keyboard.press('Escape')
     nav(page, 'Add Item to Basket')

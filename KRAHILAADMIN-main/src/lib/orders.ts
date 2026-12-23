@@ -29,7 +29,15 @@ export async function fetchOrders(): Promise<Order[]> {
     if (error) throw new Error(error.message)
     for (const row of data ?? []) {
       if (!Array.isArray(row.items)) throw new Error(`Invalid order items for ${row.id}.`)
-      orders.push({
+      orders.push(orderFromRow(row))
+    }
+    if (!data || data.length < pageSize) return orders
+  }
+}
+
+export function orderFromRow(row: Record<string, any>): Order {
+  if (!Array.isArray(row.items)) throw new Error("Supabase returned invalid order items.")
+  return {
         id: row.id,
         sample: String(row.id).startsWith("SAMPLE-"),
         customerName: row.customer_name,
@@ -44,8 +52,5 @@ export async function fetchOrders(): Promise<Order[]> {
         status: row.status,
         channel: row.channel,
         createdAt: row.created_at,
-      })
-    }
-    if (!data || data.length < pageSize) return orders
   }
 }
