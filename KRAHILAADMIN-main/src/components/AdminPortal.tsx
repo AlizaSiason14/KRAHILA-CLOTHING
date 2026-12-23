@@ -789,10 +789,6 @@ function Dashboard({
 
   return (
     <div className="space-y-4">
-      <p className="text-[11px] text-[#666]">
-        Operational records only. Sample transactions are excluded. Order values
-        include pending orders and do not confirm payment settlement.
-      </p>
       <div
         className="flex flex-wrap items-end gap-3"
         role="group"
