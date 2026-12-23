@@ -1,4 +1,11 @@
-import { type MouseEvent, useEffect, useId, useRef, useState } from "react"
+import {
+  type MouseEvent,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 import { formatMoney } from "../store"
 
 interface Category {
@@ -37,7 +44,13 @@ export function DailyItemValueChart({
   const [selection, setSelection] = useState<Selection | null>(null)
   const [pinned, setPinned] = useState(false)
   const root = useRef<HTMLDivElement>(null)
-  const dialog = useRef<HTMLDialogElement>(null)
+  const popup = useRef<HTMLDivElement>(null)
+  const [position, setPosition] = useState<{
+    left: number
+    top: number
+    arrow: number
+    above: boolean
+  } | null>(null)
   const plot = useRef<HTMLDivElement>(null)
   const hintId = useId()
   const tooltipId = useId()
@@ -74,17 +87,90 @@ export function DailyItemValueChart({
     : ""
 
   const detailsOpen = pinned && !!active
+  const anchorX = active ? x(active.day) : 0
+  const anchorY = active ? y(active.day, active.category) : 0
+  useLayoutEffect(() => {
+    if (!detailsOpen) {
+      setPosition(null)
+      return
+    }
+    function placeCloud() {
+      if (!plot.current || !popup.current) return
+      const chart = plot.current.getBoundingClientRect()
+      const cloud = popup.current.getBoundingClientRect()
+      const pointX = chart.left + (anchorX / 600) * chart.width
+      const pointY = chart.top + (anchorY / 135) * chart.height
+      // A pinned cloud follows its point, then closes when that point leaves view.
+      if (
+        pointY < 0 ||
+        pointY > window.innerHeight ||
+        pointX < 0 ||
+        pointX > window.innerWidth
+      ) {
+        setSelection(null)
+        setPinned(false)
+        return
+      }
+      const padding = 12
+      const gap = 14
+      const aboveSpace = pointY - padding - gap
+      const belowSpace = window.innerHeight - pointY - padding - gap
+      const above =
+        cloud.height <= aboveSpace ||
+        (cloud.height > belowSpace && aboveSpace >= belowSpace)
+      const left = Math.max(
+        padding,
+        Math.min(
+          pointX - cloud.width / 2,
+          window.innerWidth - cloud.width - padding,
+        ),
+      )
+      const desiredTop = above ? pointY - cloud.height - gap : pointY + gap
+      const top = Math.max(
+        padding,
+        Math.min(desiredTop, window.innerHeight - cloud.height - padding),
+      )
+      const next = {
+        left,
+        top,
+        above,
+        arrow: Math.max(16, Math.min(cloud.width - 16, pointX - left)),
+      }
+      setPosition((current) =>
+        current?.left === next.left &&
+        current.top === next.top &&
+        current.above === next.above &&
+        current.arrow === next.arrow
+          ? current
+          : next,
+      )
+    }
+    placeCloud()
+    const observer = new ResizeObserver(placeCloud)
+    if (plot.current) observer.observe(plot.current)
+    if (popup.current) observer.observe(popup.current)
+    window.addEventListener("resize", placeCloud)
+    window.addEventListener("scroll", placeCloud, true)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", placeCloud)
+      window.removeEventListener("scroll", placeCloud, true)
+    }
+  }, [detailsOpen, anchorX, anchorY, overlaps.length, days])
+
   useEffect(() => {
     if (!detailsOpen) return
-    const popup = dialog.current
-    const previousOverflow = document.body.style.overflow
-    popup?.showModal()
-    document.body.style.overflow = "hidden"
-    return () => {
-      popup?.close()
-      document.body.style.overflow = previousOverflow
-      plot.current?.focus({ preventScroll: true })
+    function outside(event: PointerEvent) {
+      if (
+        event.target instanceof Node &&
+        !root.current?.contains(event.target)
+      ) {
+        setSelection(null)
+        setPinned(false)
+      }
     }
+    document.addEventListener("pointerdown", outside)
+    return () => document.removeEventListener("pointerdown", outside)
   }, [detailsOpen])
 
   function inspect(event: MouseEvent<HTMLDivElement>) {
@@ -113,7 +199,10 @@ export function DailyItemValueChart({
       ((localX - x(index)) / 600) * bounds.width,
       ((localY - y(index, closest)) / 135) * bounds.height,
     )
-    if (distance > 10) return
+    if (distance > 10) {
+      dismissBubble()
+      return
+    }
     setSelection({ day: index, category: closest })
     setPinned(true)
   }
@@ -135,9 +224,10 @@ export function DailyItemValueChart({
     return (
       <div
         key={item.name}
+        id={`${tooltipId}-${index}`}
         role="group"
         aria-label={`${item.name} item value`}
-        className="min-w-0 rounded-xl p-4 text-sm shadow-sm"
+        className="min-w-0 rounded-2xl p-3 text-xs"
         style={{
           backgroundColor: item.color,
           color: bubbleTextColor(item.color),
@@ -146,10 +236,7 @@ export function DailyItemValueChart({
         <div className="flex items-start justify-between gap-2">
           <p className="font-medium">{dateLabel} · UTC</p>
         </div>
-        <p
-          className="mt-1 line-clamp-2 break-words font-semibold"
-          title={item.name}
-        >
+        <p className="mt-1 line-clamp-2 break-words font-semibold">
           {item.name}
         </p>
         <p className="mt-1 break-words text-xl font-bold">
@@ -177,8 +264,12 @@ export function DailyItemValueChart({
         role="group"
         aria-label="Interactive daily item value chart"
         aria-roledescription="interactive line chart"
-        aria-describedby={hintId}
-        aria-haspopup="dialog"
+        aria-describedby={`${hintId}${
+          detailsOpen
+            ? ` ${overlaps.map((index) => `${tooltipId}-${index}`).join(" ")}`
+            : ""
+        }`}
+        aria-controls={detailsOpen ? tooltipId : undefined}
         tabIndex={0}
         className="relative mt-3 h-[180px] w-full cursor-crosshair rounded-lg outline-offset-4 focus-visible:outline-2 focus-visible:outline-[#006b47]"
         onClick={(event) => {
@@ -303,6 +394,59 @@ export function DailyItemValueChart({
           </>
         )}
       </div>
+      {detailsOpen && (
+        <div
+          ref={popup}
+          id={tooltipId}
+          role="group"
+          aria-label="Chart point popup"
+          aria-live="polite"
+          className="fixed z-40 cursor-default"
+          style={{
+            width:
+              overlaps.length > 1
+                ? "min(448px, calc(100vw - 24px))"
+                : "min(240px, calc(100vw - 24px))",
+            left: position?.left ?? 0,
+            top: position?.top ?? 0,
+            visibility: position ? "visible" : "hidden",
+          }}
+        >
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute size-3 rotate-45"
+            style={{
+              left: (position?.arrow ?? 16) - 6,
+              ...(position?.above ? { bottom: -6 } : { top: -6 }),
+              backgroundColor:
+                overlaps.length > 1 ? "#ffffff" : category?.color,
+            }}
+          />
+          <div
+            className={`relative rounded-2xl shadow-2xl ${
+              overlaps.length > 1 ? "bg-white p-1.5 ring-1 ring-black/10" : ""
+            }`}
+          >
+            <button
+              type="button"
+              aria-label="Close chart details"
+              className="absolute -right-2 -top-2 z-10 grid size-7 place-items-center rounded-full border border-[#e2e2df] bg-white text-base text-[#333] shadow-sm hover:bg-[#f5f5f4] focus-visible:outline-2 focus-visible:outline-[#006b47]"
+              onClick={closeDetails}
+            >
+              ×
+            </button>
+            <div className="max-h-[calc(100dvh-40px)] overflow-y-auto rounded-xl overscroll-contain">
+              <div
+                className={`grid gap-1.5 ${
+                  overlaps.length > 1 ? "grid-cols-2" : "grid-cols-1"
+                }`}
+              >
+                {overlaps.map((index) => renderBubble(index))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       <div
         className="mt-1 flex justify-between gap-2 text-[9px] text-[#777]"
         aria-hidden="true"
@@ -310,42 +454,6 @@ export function DailyItemValueChart({
         <span>{days[0]?.day}</span>
         <span>{days[days.length - 1]?.day}</span>
       </div>
-      {detailsOpen && (
-        <dialog
-          ref={dialog}
-          aria-labelledby={tooltipId}
-          onCancel={(event) => {
-            event.preventDefault()
-            dismissBubble()
-          }}
-          onClose={dismissBubble}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) dismissBubble()
-          }}
-          className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-[640px] overflow-y-auto rounded-2xl border border-[#e2e2df] bg-white p-0 text-[#111] shadow-2xl backdrop:bg-black/30"
-        >
-          <div className="p-4 sm:p-6">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <h2 id={tooltipId} className="text-base font-semibold">
-                {overlaps.length === 1
-                  ? "Category at this point"
-                  : `${overlaps.length} categories at this point`}
-              </h2>
-              <button
-                type="button"
-                aria-label="Close chart details"
-                className="grid size-9 shrink-0 place-items-center rounded-lg border border-[#e2e2df] text-lg text-[#555] hover:bg-[#f5f5f4]"
-                onClick={closeDetails}
-              >
-                ×
-              </button>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {overlaps.map((index) => renderBubble(index))}
-            </div>
-          </div>
-        </dialog>
-      )}
       <p id={hintId} className="mt-2 text-[10px] text-[#777]">
         Click or tap a point to view category details.
         <span className="sr-only">

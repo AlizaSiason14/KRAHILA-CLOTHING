@@ -34,9 +34,15 @@ ORDERS = [order('A', DAY, 'outer', 1240), order('B', DAY, 'denim', 680), order('
 ORDERS += [order('LEAP-DAY', datetime.date(2024, 2, 29), 'outer', 77), order('MARCH', datetime.date(2024, 3, 1), 'outer', 88)]
 
 
+HOLD_ORDERS = False
+PENDING_ORDERS = []
+
 def backend(route):
     request = route.request
     path = urlparse(request.url).path
+    if path == '/rest/v1/orders' and HOLD_ORDERS:
+        PENDING_ORDERS.append(route)
+        return
     if path == '/auth/v1/token':
         token = encoded({'alg': 'HS256', 'typ': 'JWT'})+'.'+encoded({'sub': USER['id'], 'exp': int(time.time())+3600, 'iat': int(time.time()), 'role': 'authenticated', 'aal': 'aal1'})+'.synthetic-signature'
         return route.fulfill(status=200, json={'access_token': token, 'refresh_token': 'synthetic-refresh', 'expires_in': 3600, 'expires_at': int(time.time())+3600, 'token_type': 'bearer', 'user': USER})
@@ -67,7 +73,7 @@ def date_text(day):
 
 
 def expect_bubbles(page, day, values):
-    popup = page.get_by_role('dialog')
+    popup = page.get_by_role('group', name='Chart point popup', exact=True)
     expect(popup).to_be_visible()
     bubbles = popup.get_by_role('group')
     expect(bubbles).to_have_count(len(values))
@@ -83,6 +89,19 @@ def expect_bubbles(page, day, values):
     assert bounds['x'] >= 0 and bounds['x']+bounds['width'] <= viewport['width']
     assert bounds['y'] >= 0 and bounds['y']+bounds['height'] <= viewport['height']
     expect(page.get_by_role('button', name='Close chart details', exact=True)).to_have_count(1)
+    expect(page.locator('dialog[open]')).to_have_count(0)
+    assert page.evaluate('document.body.style.overflow') != 'hidden'
+    assert popup.evaluate('(node)=>getComputedStyle(node).position') == 'fixed'
+    marker = page.get_by_role('group', name='Interactive daily item value chart', exact=True).locator('span.shadow-md').bounding_box()
+    center_y = marker['y'] + marker['height']/2
+    if bounds['height'] <= max(center_y-26, viewport['height']-center_y-26):
+        gap = min(abs(bounds['y']+bounds['height']-center_y), abs(bounds['y']-center_y))
+        assert abs(gap-14) < 2, (bounds, marker, gap)
+    boxes = [bubbles.nth(index).bounding_box() for index in range(len(values))]
+    for index, box in enumerate(boxes):
+        for other in boxes[index+1:]:
+            assert box['x']+box['width'] <= other['x'] or other['x']+other['width'] <= box['x'] or box['y']+box['height'] <= other['y'] or other['y']+other['height'] <= box['y'], (box, other)
+
 
 
 ZERO_VALUES = {'Outerwear': '₱0.00', 'Denim': '₱0.00', 'Tops': '₱0.00', 'Uncategorized / archived': '₱0.00'}
@@ -94,7 +113,7 @@ with sync_playwright() as playwright:
     page.on('pageerror', lambda error: errors.append(str(error)))
     sign_in(page)
     plot = page.get_by_role('group', name='Interactive daily item value chart', exact=True)
-    popup = page.get_by_role('dialog')
+    popup = page.get_by_role('group', name='Chart point popup', exact=True)
     expect(popup).to_have_count(0)
     expect(plot.locator('svg polyline')).to_have_count(4)
     page.mouse.move(**point(plot, 27, 1240))
@@ -116,17 +135,32 @@ with sync_playwright() as playwright:
     expect(popup).to_have_count(0)
     expect(plot).to_be_focused()
     plot_height = plot.bounding_box()['height']
+    legend_top = page.get_by_role('list', name='Daily item value legend', exact=True).bounding_box()['y']
     page.mouse.click(**point(plot, 29, 0))
     expect_bubbles(page, TODAY, ZERO_VALUES)
     assert plot.bounding_box()['height'] == plot_height
+    # Background refresh banners can move the chart without resizing its plot.
+    HOLD_ORDERS = True
+    page.evaluate('window.dispatchEvent(new Event("focus"))')
+    expect(page.get_by_role('status').filter(has_text='Syncing transactions')).to_be_visible()
+    expect_bubbles(page, TODAY, ZERO_VALUES)
+    HOLD_ORDERS = False
+    for request in PENDING_ORDERS: request.fulfill(status=200, json=ORDERS)
+    PENDING_ORDERS.clear()
+    expect(page.get_by_role('status').filter(has_text='Syncing transactions')).to_have_count(0)
+    expect_bubbles(page, TODAY, ZERO_VALUES)
+    assert page.get_by_role('list', name='Daily item value legend', exact=True).bounding_box()['y'] == legend_top
+    expect(plot).to_be_focused()
+    page.keyboard.press('Tab')
     expect(page.get_by_role('button', name='Close chart details', exact=True)).to_be_focused()
     page.keyboard.press('Tab')
-    assert page.evaluate('document.activeElement === document.body || document.querySelector("dialog").contains(document.activeElement)')
+    expect(page.get_by_role('button', name='Inspect Outerwear', exact=True)).to_be_focused()
+    assert not popup.evaluate('(node)=>node.contains(document.activeElement)')
     page.keyboard.press('Shift+Tab')
     expect(page.get_by_role('button', name='Close chart details', exact=True)).to_be_focused()
     page.mouse.click(5, 5)
     expect(popup).to_have_count(0)
-    expect(plot).to_be_focused()
+    plot.focus()
     page.keyboard.press('Home')
     expect(popup).to_have_count(0)
     page.keyboard.press('Enter')
@@ -146,12 +180,31 @@ with sync_playwright() as playwright:
         page.mouse.click(**point(plot, 29, 0))
         expect_bubbles(page, TODAY, ZERO_VALUES)
         if artifact_dir and width in [1440, 390]:
-            page.screenshot(path=str(Path(artifact_dir)/f'chart-popup-{width}.png'))
+            page.screenshot(path=str(Path(artifact_dir)/f'chart-cloud-{width}.png'))
         page.keyboard.press('Escape')
         expect(popup).to_have_count(0)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert page.evaluate('document.body.style.overflow') != 'hidden'
+    # The cloud follows scrolling and closes when its point moves off screen.
+    page.set_viewport_size({'width':1440, 'height':600})
+    plot.scroll_into_view_if_needed()
+    page.mouse.click(**point(plot, 27, 1240))
+    expect_bubbles(page, DAY, {'Outerwear':'₱1,240.00'})
+    page.evaluate('window.scrollBy(0, 60)')
+    page.wait_for_function("(cloud)=>{const marker=document.querySelector('[aria-roledescription=\"interactive line chart\"] span.shadow-md').getBoundingClientRect();const box=cloud.getBoundingClientRect();return Math.abs(Math.min(Math.abs(box.bottom-marker.y-marker.height/2),Math.abs(box.top-marker.y-marker.height/2))-14)<2}", arg=popup.element_handle())
+    expect_bubbles(page, DAY, {'Outerwear':'₱1,240.00'})
+    page.evaluate('window.scrollBy(0, 1500)')
+    expect(popup).to_have_count(0)
+    page.set_viewport_size({'width':1440, 'height':1000})
+    page.evaluate('window.scrollTo(0, 0)')
+    # Page controls stay usable directly; opening the year selector dismisses the cloud.
+    plot.scroll_into_view_if_needed()
+    page.mouse.click(**point(plot, 29, 0))
+    expect_bubbles(page, TODAY, ZERO_VALUES)
     year = page.get_by_label('Chart year', exact=True)
+    year.click()
+    expect(popup).to_have_count(0)
+    page.keyboard.press('Escape')
     month = page.get_by_label('Chart month', exact=True)
     expect(month).to_be_disabled()
     year.select_option('2024')
@@ -191,7 +244,7 @@ with sync_playwright() as playwright:
     touch.touchscreen.tap(**point(touch_plot, 29, 0))
     expect_bubbles(touch, TODAY, ZERO_VALUES)
     touch.get_by_role('button', name='Close chart details', exact=True).tap()
-    expect(touch.get_by_role('dialog')).to_have_count(0)
+    expect(touch.get_by_role('group', name='Chart point popup', exact=True)).to_have_count(0)
     assert not errors, errors
     browser.close()
-    print('PASS click-only popups, blank-space and hover exclusion, exact values/colors, single and overlapping points, keyboard focus/dismissal, responsive layouts, and touch.')
+    print('PASS anchored non-modal cloud popups, transparent page interaction, scroll tracking, overlapping colored bubbles, keyboard dismissal without focus trapping, year/month filters, desktop/mobile bounds, and touch.')
