@@ -45,6 +45,7 @@ class Backend:
         self.recoveries = 0
         self.passwords = []
         self.unhandled = []
+        self.pending_orders = []
 
     def session(self):
         token = encoded({'alg': 'HS256', 'typ': 'JWT'})+'.'+encoded({'sub': USER_ID, 'exp': int(time.time())+3600, 'iat': int(time.time()), 'role': 'authenticated', 'aal': self.aal})+'.synthetic-signature'
@@ -80,7 +81,11 @@ class Backend:
         if path == '/rest/v1/products': return ok(self.products)
         if path == '/rest/v1/inventory': return ok(self.inventory)
         if path == '/rest/v1/categories': return ok([{'name': name} for name in self.categories])
-        if path == '/rest/v1/orders': return ok(self.orders)
+        if path == '/rest/v1/orders':
+            if method == 'POST':
+                self.pending_orders.append((route, body))
+                return
+            return ok(self.orders)
         if path == '/rest/v1/suppliers':
             if method == 'POST':
                 if self.fail_supplier: return fail('Supplier save rejected')
@@ -120,7 +125,8 @@ class Backend:
                 self.uncertain_stock = False
                 return fail('Uncertain stock response')
             return ok(None)
-        if path in ['/rest/v1/customers', '/rest/v1/staff']: return ok([])
+        if path == '/rest/v1/customers': return ok([{'id': 'customer-photo', 'name': 'Photo Customer', 'email': 'photo@example.invalid', 'avatar': 'https://images.example.invalid/customer.png'}])
+        if path == '/rest/v1/staff': return ok([{'id': 'staff-photo', 'name': 'Photo Staff', 'email': 'staff@example.invalid', 'avatar': 'https://images.example.invalid/staff.png'}])
         self.unhandled.append((method, path))
         return fail('Unhandled synthetic endpoint')
 
@@ -304,5 +310,65 @@ with sync_playwright() as playwright:
     nav(page, 'Save password and return to sign-in')
     expect(page.get_by_role('button', name='Sign In to Admin Dashboard', exact=True)).to_be_visible()
     assert backend.passwords == ['synthetic-new-password']
+    # A catalog refresh must update the variant actually submitted, not just the select's display.
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    sign_in(page)
+    nav(page, 'Sales')
+    expect(page.get_by_role('combobox', name='SIZE', exact=True)).to_have_value('XS')
+    backend.products[0]['sizes'] = ['L']
+    backend.products[0]['colors'] = ['Blue']
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(page.get_by_role('combobox', name='SIZE', exact=True)).to_have_value('L')
+    expect(page.get_by_role('combobox', name='COLOR', exact=True)).to_have_value('Blue')
+    nav(page, 'Add Item to Basket')
+    nav(page, 'Finalize Transaction & Place Order')
+    deadline = time.monotonic()+10
+    while not backend.pending_orders and time.monotonic() < deadline:
+        page.wait_for_timeout(50)
+    assert len(backend.pending_orders) == 1
+    route, submitted = backend.pending_orders.pop()
+    assert submitted['items'][0]['size'] == 'L', submitted['items']
+    assert submitted['items'][0]['color'] == 'Blue', submitted['items']
+    expect(page.get_by_role('button', name='Placing order…', exact=True)).to_be_disabled()
+    expect(page.get_by_role('button', name='Add Item to Basket', exact=True)).to_be_disabled()
+    expect(page.get_by_role('button', name='Clear', exact=True)).to_be_disabled()
+    backend.orders.insert(0, submitted)
+    route.fulfill(status=200, json={'id': submitted['id']})
+    expect(page.get_by_role('heading', name='Order details · '+submitted['id'], exact=True)).to_be_visible()
+    page.keyboard.press('Escape')
+    nav(page, 'Add Item to Basket')
+    backend.products[0]['sizes'] = ['S']
+    backend.products[0]['colors'] = ['Red']
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(page.get_by_role('combobox', name='SIZE', exact=True)).to_have_value('S')
+    nav(page, 'Finalize Transaction & Place Order')
+    expect(page.get_by_role('alert')).to_have_text('The catalog changed. Clear the basket and select the available products and variants again.')
+    assert not backend.pending_orders
+    nav(page, 'Clear')
+    # Resetting local preferences must preserve the loaded shared catalog.
+    nav(page, 'Settings')
+    brand = page.get_by_role('textbox', name='COMPANY NAME', exact=True)
+    original_brand = brand.input_value()
+    brand.fill('Temporary local brand')
+    nav(page, 'Save Brand Profile')
+    nav(page, 'Reset Local Preferences')
+    expect(brand).to_have_value(original_brand)
+    nav(page, 'Products')
+    expect(page.get_by_text('Test shirt', exact=True).first).to_be_visible()
+    expect(page.get_by_text('Chelsea Wool Trench', exact=True)).to_have_count(0)
+    # Directory images accept remote uploads as well as bundled asset names.
+    nav(page, 'Customers')
+    row = page.get_by_role('row').filter(has_text='Photo Customer')
+    expect(row.locator('img')).to_have_attribute('src', 'https://images.example.invalid/customer.png')
+    row.click()
+    expect(page.locator('img[src="https://images.example.invalid/customer.png"]')).to_have_count(2)
+    nav(page, 'Staff')
+    row = page.get_by_role('row').filter(has_text='Photo Staff')
+    expect(row.locator('img')).to_have_attribute('src', 'https://images.example.invalid/staff.png')
+    row.click()
+    expect(page.locator('img[src="https://images.example.invalid/staff.png"]')).to_have_count(2)
+    assert not backend.unhandled, backend.unhandled
+    assert not errors, errors
+    print('PASS refreshed POS variants, pending checkout controls, safe local reset, and uploaded directory photos', flush=True)
     browser.close()
     print('PASS reports, filtered CSV/PDF, UTC date ranges, samples, categories across reload, supplier save errors, purchase retries, receipt errors, shared stock adjustments, mobile layout, password recovery, MFA enrollment and MFA sign-in.')

@@ -1702,7 +1702,7 @@ function Customers({ search }: { search: string }) {
                 <td>
                   <span className="flex items-center gap-2">
                     <img
-                      src={`${ASSETS_BASE}/${c.avatar}`}
+                      src={getImageUrl(c.avatar)}
                       className="size-7 rounded-full object-cover"
                       alt=""
                     />
@@ -1728,7 +1728,7 @@ function Customers({ search }: { search: string }) {
         <Card>
           <div className="flex gap-3">
             <img
-              src={`${ASSETS_BASE}/${client.avatar}`}
+              src={getImageUrl(client.avatar)}
               className="size-10 rounded-full object-cover"
               alt=""
             />
@@ -1807,10 +1807,19 @@ function Sales({
   const [selectedProdId, setSelectedProdId] = useState(products[0]?.id || "")
   const activeProd =
     products.find((p) => p.id === selectedProdId) || products[0]
-  const [size, setSize] = useState(activeProd?.sizes[0] || "M")
-  const [color, setColor] = useState(activeProd?.colors[0] || "Emerald Green")
+  const [selectedSize, setSize] = useState(activeProd?.sizes[0] || "")
+  const [selectedColor, setColor] = useState(activeProd?.colors[0] || "")
+  // Catalog refreshes can remove a variant or replace the selected product.
+  // Use the same valid values for both the controls and the order payload.
+  const size = activeProd?.sizes.includes(selectedSize)
+    ? selectedSize
+    : activeProd?.sizes[0] || ""
+  const color = activeProd?.colors.includes(selectedColor)
+    ? selectedColor
+    : activeProd?.colors[0] || ""
   const [qty, setQty] = useState(1)
   const [basket, setBasket] = useState<OrderItem[]>([])
+  const [posError, setPosError] = useState("")
   const [pay, setPay] = useState("Debit/Credit")
   const [customerName, setCustomerName] = useState("Walk-In VIP Client")
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null)
@@ -1844,7 +1853,7 @@ function Sales({
   }
 
   const addToPosBasket = () => {
-    if (!activeProd) return
+    if (ordersSaving || !activeProd || !size || !color) return
     const item: OrderItem = {
       productId: activeProd.id,
       sku: `${activeProd.skuPrefix}-${size}`,
@@ -1855,6 +1864,7 @@ function Sales({
       unitPrice: activeProd.price,
       image: activeProd.image,
     }
+    setPosError("")
     setBasket((prev) => [...prev, item])
     notify(`${qty}× ${activeProd.name} added to POS basket.`)
   }
@@ -1868,10 +1878,12 @@ function Sales({
   const basketTotal = basketSubtotal + basketTax
 
   const finalizePosOrder = async () => {
+    if (ordersSaving) return
+    setPosError("")
     const itemsToPlace =
       basket.length > 0
         ? basket
-        : activeProd
+        : activeProd && size && color
           ? [
               {
                 productId: activeProd.id,
@@ -1886,6 +1898,20 @@ function Sales({
             ]
           : []
     if (itemsToPlace.length === 0) return
+    if (
+      itemsToPlace.some((item) => {
+        const product = products.find((p) => p.id === item.productId)
+        return (
+          !product?.sizes.includes(item.size) ||
+          !product.colors.includes(item.color)
+        )
+      })
+    ) {
+      setPosError(
+        "The catalog changed. Clear the basket and select the available products and variants again.",
+      )
+      return
+    }
     const created = await placeOrder({
       customerName: customerName.trim() || "Walk-In Client",
       customerEmail: "pos-walkin@krahilaline.com",
@@ -1915,169 +1941,198 @@ function Sales({
     <div className="grid min-w-0 gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[326px_minmax(0,1fr)] xl:items-start">
       <Card className="xl:min-h-0 xl:max-h-full xl:overflow-y-auto xl:overscroll-contain">
         <h2 className="mb-4 text-sm font-semibold">New Customer Order (POS)</h2>
-        <Field label="CUSTOMER NAME">
-          <input
-            className="input"
-            value={customerName}
-            onChange={(e) => setCustomerName(e.target.value)}
-          />
-        </Field>
-        <Field label="SEARCH CATALOG">
-          <select
-            className="input"
-            value={activeProd?.id}
-            onChange={(e) => {
-              const p = products.find((x) => x.id === e.target.value)
-              setSelectedProdId(e.target.value)
-              if (p) {
-                setSize(p.sizes[0] || "M")
-                setColor(p.colors[0] || "Black")
-              }
-            }}
-          >
-            {products.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({formatMoney(p.price, settings.currencySymbol)})
-              </option>
-            ))}
-          </select>
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="SIZE">
-            <select
-              className="input"
-              value={size}
-              onChange={(e) => setSize(e.target.value)}
-            >
-              {(activeProd?.sizes || ["S", "M", "L"]).map((s) => (
-                <option key={s}>{s}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="COLOR">
-            <select
-              className="input"
-              value={color}
-              onChange={(e) => setColor(e.target.value)}
-            >
-              {(activeProd?.colors || ["Emerald Green"]).map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          </Field>
-        </div>
-        <div className="mb-4 flex items-center justify-between text-[10px]">
-          <span>QUANTITY</span>
-          <div className="flex items-center gap-3 rounded-md border border-[#e2e2df] px-2 py-1">
-            <button type="button" onClick={() => setQty(Math.max(1, qty - 1))}>
-              −
-            </button>
-            <b>{qty}</b>
-            <button type="button" onClick={() => setQty(qty + 1)}>
-              ＋
-            </button>
-          </div>
-        </div>
-        <button
-          type="button"
-          className="secondary w-full font-semibold"
-          onClick={addToPosBasket}
-        >
-          Add Item to Basket
-        </button>
-        <hr className="my-4 border-[#e2e2df]" />
-        <div className="mb-2 flex items-center justify-between">
-          <h3 className="text-xs font-semibold">
-            Order Basket ({basket.length})
-          </h3>
-          {basket.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setBasket([])}
-              className="text-[9px] text-red-600"
-            >
-              Clear
-            </button>
-          )}
-        </div>
-        {basket.length > 0 ? (
-          <div className="space-y-2">
-            {basket.map((it, idx) => (
-              <div key={`${it.sku}-${idx}`} className="flex items-center gap-2">
-                <img
-                  src={getImageUrl(it.image)}
-                  className="size-8 rounded object-cover"
-                  alt=""
-                />
-                <div className="flex-1 text-[9px]">
-                  <b>{it.name}</b>
-                  <p className="text-[#888]">
-                    Size {it.size} · {it.color} · Qty {it.qty}
-                  </p>
-                </div>
-                <b className="text-[10px]">
-                  {formatMoney(it.unitPrice * it.qty, settings.currencySymbol)}
-                </b>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-[10px] text-[#888]">
-            Basket empty — finalizing will ring up {qty}× {activeProd?.name}.
+        {posError && (
+          <p role="alert" className="mb-4 text-xs text-red-700">
+            {posError}
           </p>
         )}
-        <div className="mt-3 space-y-1 text-[10px]">
-          <Pair
-            a="Subtotal"
-            b={formatMoney(
-              basket.length > 0
-                ? basketSubtotal
-                : (activeProd?.price || 0) * qty,
-              settings.currencySymbol,
-            )}
-          />
-          <Pair
-            a={`Tax (${settings.taxRate}%)`}
-            b={formatMoney(
-              basket.length > 0
-                ? basketTax
-                : ((activeProd?.price || 0) * qty * settings.taxRate) / 100,
-              settings.currencySymbol,
-            )}
-          />
-          <Pair
-            a="Total Bill Price"
-            b={formatMoney(
-              basket.length > 0
-                ? basketTotal
-                : (activeProd?.price || 0) * qty * (1 + settings.taxRate / 100),
-              settings.currencySymbol,
-            )}
-            strong
-          />
-        </div>
-        <p className="label mt-4">PAYMENT TYPE</p>
-        <div className="grid grid-cols-3 gap-1">
-          {["Debit/Credit", "Cash Store", "Bank Link"].map((p) => (
-            <button
-              type="button"
-              onClick={() => setPay(p)}
-              className={`secondary px-1 ${
-                pay === p ? "border-[#006b47] bg-[#e7f4ed]" : ""
-              }`}
-              key={p}
-            >
-              {p}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          className="primary mt-3 w-full"
-          onClick={finalizePosOrder}
+        <fieldset
+          disabled={ordersSaving}
+          aria-busy={ordersSaving}
+          className="min-w-0"
         >
-          Finalize Transaction & Place Order
-        </button>
+          <Field label="CUSTOMER NAME">
+            <input
+              className="input"
+              value={customerName}
+              onChange={(e) => setCustomerName(e.target.value)}
+            />
+          </Field>
+          <Field label="SEARCH CATALOG">
+            <select
+              className="input"
+              value={activeProd?.id}
+              onChange={(e) => {
+                const p = products.find((x) => x.id === e.target.value)
+                setSelectedProdId(e.target.value)
+                if (p) {
+                  setSize(p.sizes[0] || "M")
+                  setColor(p.colors[0] || "Black")
+                }
+              }}
+            >
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({formatMoney(p.price, settings.currencySymbol)})
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="SIZE">
+              <select
+                className="input"
+                value={size}
+                onChange={(e) => setSize(e.target.value)}
+              >
+                {(activeProd?.sizes || []).map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="COLOR">
+              <select
+                className="input"
+                value={color}
+                onChange={(e) => setColor(e.target.value)}
+              >
+                {(activeProd?.colors || []).map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div className="mb-4 flex items-center justify-between text-[10px]">
+            <span>QUANTITY</span>
+            <div className="flex items-center gap-3 rounded-md border border-[#e2e2df] px-2 py-1">
+              <button
+                type="button"
+                onClick={() => setQty(Math.max(1, qty - 1))}
+              >
+                −
+              </button>
+              <b>{qty}</b>
+              <button type="button" onClick={() => setQty(qty + 1)}>
+                ＋
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="secondary w-full font-semibold"
+            disabled={!activeProd || !size || !color}
+            onClick={addToPosBasket}
+          >
+            Add Item to Basket
+          </button>
+          <hr className="my-4 border-[#e2e2df]" />
+          <div className="mb-2 flex items-center justify-between">
+            <h3 className="text-xs font-semibold">
+              Order Basket ({basket.length})
+            </h3>
+            {basket.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBasket([])
+                  setPosError("")
+                }}
+                className="text-[9px] text-red-600"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          {basket.length > 0 ? (
+            <div className="space-y-2">
+              {basket.map((it, idx) => (
+                <div
+                  key={`${it.sku}-${idx}`}
+                  className="flex items-center gap-2"
+                >
+                  <img
+                    src={getImageUrl(it.image)}
+                    className="size-8 rounded object-cover"
+                    alt=""
+                  />
+                  <div className="flex-1 text-[9px]">
+                    <b>{it.name}</b>
+                    <p className="text-[#888]">
+                      Size {it.size} · {it.color} · Qty {it.qty}
+                    </p>
+                  </div>
+                  <b className="text-[10px]">
+                    {formatMoney(
+                      it.unitPrice * it.qty,
+                      settings.currencySymbol,
+                    )}
+                  </b>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[10px] text-[#888]">
+              Basket empty — finalizing will ring up {qty}× {activeProd?.name}.
+            </p>
+          )}
+          <div className="mt-3 space-y-1 text-[10px]">
+            <Pair
+              a="Subtotal"
+              b={formatMoney(
+                basket.length > 0
+                  ? basketSubtotal
+                  : (activeProd?.price || 0) * qty,
+                settings.currencySymbol,
+              )}
+            />
+            <Pair
+              a={`Tax (${settings.taxRate}%)`}
+              b={formatMoney(
+                basket.length > 0
+                  ? basketTax
+                  : ((activeProd?.price || 0) * qty * settings.taxRate) / 100,
+                settings.currencySymbol,
+              )}
+            />
+            <Pair
+              a="Total Bill Price"
+              b={formatMoney(
+                basket.length > 0
+                  ? basketTotal
+                  : (activeProd?.price || 0) *
+                      qty *
+                      (1 + settings.taxRate / 100),
+                settings.currencySymbol,
+              )}
+              strong
+            />
+          </div>
+          <p className="label mt-4">PAYMENT TYPE</p>
+          <div className="grid grid-cols-3 gap-1">
+            {["Debit/Credit", "Cash Store", "Bank Link"].map((p) => (
+              <button
+                type="button"
+                onClick={() => setPay(p)}
+                className={`secondary px-1 ${
+                  pay === p ? "border-[#006b47] bg-[#e7f4ed]" : ""
+                }`}
+                key={p}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="primary mt-3 w-full"
+            disabled={!basket.length && (!activeProd || !size || !color)}
+            onClick={finalizePosOrder}
+          >
+            {ordersSaving
+              ? "Placing order…"
+              : "Finalize Transaction & Place Order"}
+          </button>
+        </fieldset>
       </Card>
 
       <div className="min-w-0 xl:flex xl:h-full xl:min-h-0 xl:flex-col">
@@ -2199,11 +2254,21 @@ function Sales({
 }
 
 function Settings({ notify }: { notify: (s: string) => void }) {
-  const { settings, locations, updateSettings, addLocation, resetDemoData } =
-    useStore()
+  const {
+    settings,
+    locations,
+    updateSettings,
+    addLocation,
+    resetLocalPreferences,
+  } = useStore()
   const [brandName, setBrandName] = useState(settings.brandName)
   const [tagline, setTagline] = useState(settings.tagline)
   const [taxRate, setTaxRate] = useState(String(settings.taxRate))
+  useEffect(() => {
+    setBrandName(settings.brandName)
+    setTagline(settings.tagline)
+    setTaxRate(String(settings.taxRate))
+  }, [settings.brandName, settings.tagline, settings.taxRate])
   const [addingLoc, setAddingLoc] = useState(false)
   const [locName, setLocName] = useState("")
   const [locAddress, setLocAddress] = useState("")
@@ -2242,11 +2307,11 @@ function Settings({ notify }: { notify: (s: string) => void }) {
               type="button"
               className="secondary text-red-600"
               onClick={() => {
-                resetDemoData()
-                notify("Demo data reset to defaults.")
+                resetLocalPreferences()
+                notify("Local preferences reset to defaults.")
               }}
             >
-              Reset Demo Data
+              Reset Local Preferences
             </button>
           </div>
         </Card>
@@ -2498,7 +2563,7 @@ function Staff({
                   <td>
                     <span className="flex items-center gap-2">
                       <img
-                        src={`${ASSETS_BASE}/${r.avatar}`}
+                        src={getImageUrl(r.avatar)}
                         className="size-7 rounded-full object-cover"
                         alt=""
                       />
@@ -2529,7 +2594,7 @@ function Staff({
         <Card>
           <div className="flex gap-3">
             <img
-              src={`${ASSETS_BASE}/${member.avatar}`}
+              src={getImageUrl(member.avatar)}
               className="size-10 rounded-full object-cover"
               alt=""
             />

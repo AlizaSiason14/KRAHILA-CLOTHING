@@ -556,7 +556,7 @@ interface StoreContextValue extends PersistedState {
   updateSettings: (patch: Partial<StoreSettings>) => void
   getVariantStock: (productId: string, size: string, color: string) => number
   getProductTotalStock: (productId: string) => number
-  resetDemoData: () => void
+  resetLocalPreferences: () => void
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null)
@@ -1452,13 +1452,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       .reduce((sum, item) => sum + item.qty, 0)
   }
 
-  const resetDemoData = () => {
-    setState((s) => ({ ...defaultState, orders: s.orders }))
-    try {
-      window.localStorage.removeItem(STORAGE_KEY)
-    } catch {
-      // ignore
-    }
+  const resetLocalPreferences = () => {
+    setState((s) => ({ ...s, settings: { ...initialSettings } }))
   }
 
   return (
@@ -1504,7 +1499,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           updateSettings,
           getVariantStock,
           getProductTotalStock,
-          resetDemoData,
+          resetLocalPreferences,
         }}
       >
         {children}
