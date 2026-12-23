@@ -176,6 +176,16 @@ with sync_playwright() as playwright:
     sign_in(page)
     expect(page.get_by_role('heading', name='Overview Dashboard', exact=True)).to_be_visible()
     expect(page.get_by_text('₱336', exact=True)).to_be_visible()
+    summary_value = page.locator('.card').filter(has=page.get_by_text('NON-VOID ORDER VALUE', exact=True))
+    page.get_by_label('Summary year', exact=True).select_option('2026')
+    page.get_by_label('Summary month', exact=True).select_option('02')
+    expect(summary_value).to_contain_text('₱112')
+    page.get_by_label('Summary month', exact=True).select_option('01')
+    expect(summary_value).to_contain_text('₱0')
+    page.get_by_label('Summary year', exact=True).select_option('')
+    expect(page.get_by_label('Summary month', exact=True)).to_be_disabled()
+    expect(summary_value).to_contain_text('₱336')
+
     nav(page, 'Inventory')
     calculated_card = page.locator('.card').filter(has=page.get_by_role('heading', name='Test shirt', exact=True))
     expect(calculated_card.get_by_text('₱60.00', exact=True)).to_be_visible()
@@ -327,9 +337,13 @@ with sync_playwright() as playwright:
     expect(card.get_by_text('₱12.50', exact=True)).to_be_visible()
     # Synthetic historical purchases must never change real inventory cost or expose receipt actions.
     backend.purchases.append({'id': 'sample-history-test', 'supplier_id': '00000000-0000-4000-8000-000000002026', 'sku': 'SKU1', 'quantity': 1000, 'unit_cost': 9999, 'created_at': '2026-02-01T00:00:00Z', 'received_at': '2026-02-01T00:00:00Z'})
+    backend.purchases.append({'id': 'historical-test', 'supplier_id': '00000000-0000-4000-8000-000000002027', 'sku': 'SKU1', 'quantity': 1000, 'unit_cost': 9999, 'created_at': '2026-02-01T00:00:00Z', 'received_at': '2026-02-01T00:00:00Z'})
     nav(page, 'Suppliers')
     nav(page, 'Refresh purchasing')
     sample_row = page.locator('tr').filter(has_text='PO sample-history-test')
+    historical_row = page.locator('tr').filter(has_text='PO historical-test')
+    expect(historical_row).to_contain_text('Historical record · Cost basis')
+    expect(historical_row.get_by_role('button', name='Receive stock')).to_have_count(0)
     expect(sample_row).to_have_count(0)
     expect(sample_row.get_by_role('button', name='Receive stock')).to_have_count(0)
     nav(page, 'Inventory')
@@ -337,6 +351,7 @@ with sync_playwright() as playwright:
     expect(card.get_by_text('Average received cost / unit', exact=True)).to_be_visible()
     expect(card.get_by_text('Based on 7 units received · quantity-weighted', exact=True)).to_be_visible()
     assert backend.inventory[0]['qty'] == 41
+    backend.purchases.pop()
     backend.purchases.pop()
     print('PASS inventory receipt costs, real sales counts, shared edit confirmation/errors, mobile cards, history search and retry', flush=True)
     # Authenticator enrollment is only enabled after provider verification.

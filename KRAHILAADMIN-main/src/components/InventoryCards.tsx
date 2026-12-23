@@ -74,7 +74,8 @@ export function InventoryCards({
             (purchase) =>
               purchase.receivedAt &&
               skus.has(purchase.sku) &&
-              purchase.supplierId !== "00000000-0000-4000-8000-000000002026",
+              purchase.supplierId !== "00000000-0000-4000-8000-000000002026" &&
+              purchase.supplierId !== "00000000-0000-4000-8000-000000002027",
           )
           const receivedQty = receipts.reduce(
             (sum, purchase) => sum + purchase.quantity,
@@ -91,7 +92,22 @@ export function InventoryCards({
             .flatMap((order) => order.items)
             .filter((item) => item.productId === id)
           const sold = soldItems.reduce((sum, item) => sum + item.qty, 0)
-          const calculatedCost = salesCostBasis(soldItems, product?.price)
+          const historicalCosts = purchases.filter(
+            (p) =>
+              p.supplierId === "00000000-0000-4000-8000-000000002027" &&
+              skus.has(p.sku) &&
+              p.quantity > 0,
+          )
+          const historicalUnits = historicalCosts.reduce(
+            (sum, p) => sum + p.quantity,
+            0,
+          )
+          const calculatedCost = historicalUnits
+            ? historicalCosts.reduce(
+                (sum, p) => sum + p.quantity * p.unitCost,
+                0,
+              ) / historicalUnits
+            : salesCostBasis(soldItems, product?.price)
           const displayCost = cost ?? calculatedCost
           const costLoading = historyLoading || (cost === null && ordersLoading)
           const costError = historyError || (cost === null && ordersError)
@@ -199,9 +215,11 @@ export function InventoryCards({
                         <summary className="cursor-pointer">Cost basis</summary>
                         <p>
                           60% of{" "}
-                          {soldItems.length
-                            ? "quantity-weighted historical selling price"
-                            : "current selling price"}
+                          {historicalUnits
+                            ? "selling price, recorded in reconstructed supplier history"
+                            : soldItems.length
+                              ? "quantity-weighted historical selling price"
+                              : "current selling price"}
                           . Calculated value; no supplier receipt or stock
                           movement is created.
                         </p>

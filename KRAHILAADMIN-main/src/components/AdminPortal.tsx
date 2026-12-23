@@ -667,9 +667,21 @@ function Dashboard({
 }) {
   const { orders, inventory, products, settings } = useStore()
   const operationalOrders = filterReportOrders(orders)
+  const [summaryYear, setSummaryYear] = useState("")
+  const [summaryMonth, setSummaryMonth] = useState("")
+  const summaryOrders = operationalOrders.filter(
+    (order) =>
+      !summaryYear ||
+      orderDay(order.createdAt)!.startsWith(
+        summaryYear + (summaryMonth ? `-${summaryMonth}` : ""),
+      ),
+  )
+  const summaryActiveOrders = summaryOrders.filter(
+    (order) => order.status !== "Voided",
+  )
   const activeOrders = operationalOrders.filter((o) => o.status !== "Voided")
-  const totalRevenue = activeOrders.reduce((sum, o) => sum + o.total, 0)
-  const totalUnits = activeOrders.reduce(
+  const totalRevenue = summaryActiveOrders.reduce((sum, o) => sum + o.total, 0)
+  const totalUnits = summaryActiveOrders.reduce(
     (sum, o) => sum + o.items.reduce((s, it) => s + it.qty, 0),
     0,
   )
@@ -781,6 +793,55 @@ function Dashboard({
         Operational records only. Sample transactions are excluded. Order values
         include pending orders and do not confirm payment settlement.
       </p>
+      <div
+        className="flex flex-wrap items-end gap-3"
+        role="group"
+        aria-label="Dashboard summary filters"
+      >
+        <label className="text-xs">
+          Year
+          <select
+            aria-label="Summary year"
+            className="input mt-1 min-w-[140px]"
+            value={summaryYear}
+            onChange={(event) => {
+              setSummaryYear(event.target.value)
+              setSummaryMonth("")
+            }}
+          >
+            <option value="">All years</option>
+            {years.map((year) => (
+              <option key={year} value={year}>
+                {year}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-xs">
+          Month
+          <select
+            aria-label="Summary month"
+            className="input mt-1 min-w-[140px] disabled:opacity-50"
+            disabled={!summaryYear}
+            value={summaryMonth}
+            onChange={(event) => setSummaryMonth(event.target.value)}
+          >
+            <option value="">All months</option>
+            {Array.from({ length: 12 }, (_, index) => (
+              <option key={index} value={String(index + 1).padStart(2, "0")}>
+                {new Intl.DateTimeFormat("en", {
+                  month: "long",
+                  timeZone: "UTC",
+                }).format(new Date(Date.UTC(2000, index, 1)))}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="pb-2 text-xs text-[#666]">
+          Order summaries use UTC dates. Low-stock warnings show current
+          inventory.
+        </span>
+      </div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi
           label="NON-VOID ORDER VALUE"
@@ -798,8 +859,8 @@ function Dashboard({
           chart="c8424.svg"
         />
         <Kpi
-          label="LIVE ORDERS"
-          value={String(operationalOrders.length)}
+          label={summaryYear ? "ORDERS IN PERIOD" : "LIVE ORDERS"}
+          value={String(summaryOrders.length)}
           tag="Synced"
           chart="9b11b.svg"
         />
@@ -1581,79 +1642,97 @@ function Inventory({
         </div>
       </div>
       <div className="flex gap-2" role="group" aria-label="Inventory view">
-        <button className={view === "cards" ? "primary" : "secondary"} aria-pressed={view === "cards"} onClick={() => setView("cards")}>Product cards</button>
-        <button className={view === "table" ? "primary" : "secondary"} aria-pressed={view === "table"} onClick={() => setView("table")}>Variant table</button>
+        <button
+          className={view === "cards" ? "primary" : "secondary"}
+          aria-pressed={view === "cards"}
+          onClick={() => setView("cards")}
+        >
+          Product cards
+        </button>
+        <button
+          className={view === "table" ? "primary" : "secondary"}
+          aria-pressed={view === "table"}
+          onClick={() => setView("table")}
+        >
+          Variant table
+        </button>
       </div>
-      {view === "cards" ? <InventoryCards rows={rows} notify={notify} /> : <Card>
-        <h2 className="mb-3 text-[13px] font-semibold">
-          Inventory Level Directory
-        </h2>
-        <div className="overflow-x-auto">
-          <table className="data-table">
-            <thead>
-              <tr>
-                {[
-                  "SKU",
-                  "PRODUCT NAME",
-                  "SIZE",
-                  "COLOR",
-                  "WAREHOUSE",
-                  "QTY",
-                  "REORDER",
-                  "STATUS",
-                  "ACTION",
-                ].map((h) => (
-                  <th key={h}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => {
-                const st = getStockStatus(r.qty, r.reorderLevel)
-                return (
-                  <tr key={r.sku}>
-                    <td>
-                      <b>{r.sku}</b>
-                    </td>
-                    <td>
-                      <span className="flex min-w-40 items-center gap-2">
-                        <img
-                          src={getImageUrl(r.image)}
-                          className="size-6 rounded object-cover"
-                          alt=""
-                        />
-                        <b>{r.productName}</b>
-                      </span>
-                    </td>
-                    <td>{r.size}</td>
-                    <td>{r.color}</td>
-                    <td>{r.warehouse}</td>
-                    <td
-                      className={r.qty <= r.reorderLevel ? "text-red-600" : ""}
-                    >
-                      <b>{r.qty}</b>
-                    </td>
-                    <td>{r.reorderLevel}</td>
-                    <td>
-                      <Pill value={st} />
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        disabled={restocking}
-                        onClick={() => void restock(r.sku)}
-                        className="rounded border border-[#e2e2df] px-2 py-1 text-[9px] font-semibold text-[#006b47] hover:bg-[#e8f4ec]"
+      {view === "cards" ? (
+        <InventoryCards rows={rows} notify={notify} />
+      ) : (
+        <Card>
+          <h2 className="mb-3 text-[13px] font-semibold">
+            Inventory Level Directory
+          </h2>
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  {[
+                    "SKU",
+                    "PRODUCT NAME",
+                    "SIZE",
+                    "COLOR",
+                    "WAREHOUSE",
+                    "QTY",
+                    "REORDER",
+                    "STATUS",
+                    "ACTION",
+                  ].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const st = getStockStatus(r.qty, r.reorderLevel)
+                  return (
+                    <tr key={r.sku}>
+                      <td>
+                        <b>{r.sku}</b>
+                      </td>
+                      <td>
+                        <span className="flex min-w-40 items-center gap-2">
+                          <img
+                            src={getImageUrl(r.image)}
+                            className="size-6 rounded object-cover"
+                            alt=""
+                          />
+                          <b>{r.productName}</b>
+                        </span>
+                      </td>
+                      <td>{r.size}</td>
+                      <td>{r.color}</td>
+                      <td>{r.warehouse}</td>
+                      <td
+                        className={
+                          r.qty <= r.reorderLevel ? "text-red-600" : ""
+                        }
                       >
-                        +10 Restock
-                      </button>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      </Card>}
+                        <b>{r.qty}</b>
+                      </td>
+                      <td>{r.reorderLevel}</td>
+                      <td>
+                        <Pill value={st} />
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          disabled={restocking}
+                          onClick={() => void restock(r.sku)}
+                          className="rounded border border-[#e2e2df] px-2 py-1 text-[9px] font-semibold text-[#006b47] hover:bg-[#e8f4ec]"
+                        >
+                          +10 Restock
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
     </div>
   )
 }

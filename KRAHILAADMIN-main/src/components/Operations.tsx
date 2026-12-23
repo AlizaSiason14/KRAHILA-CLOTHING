@@ -246,10 +246,14 @@ export function Suppliers({ search }: { search: string }) {
   )
   const isSamplePurchase = (purchase: { supplierId: string }) =>
     purchase.supplierId === "00000000-0000-4000-8000-000000002026"
+  const isHistoricalPurchase = (purchase: { supplierId: string }) =>
+    purchase.supplierId === "00000000-0000-4000-8000-000000002027"
   const operationalPurchases = purchases.filter(
-    (purchase) => !isSamplePurchase(purchase),
+    (purchase) =>
+      !isSamplePurchase(purchase) && !isHistoricalPurchase(purchase),
   )
-  const historyRows = operationalPurchases
+  const historyRows = purchases
+    .filter((purchase) => !isSamplePurchase(purchase))
     .filter((purchase) => {
       const variant = inventory.find((item) => item.sku === purchase.sku)
       const supplier = suppliers.find((item) => item.id === purchase.supplierId)
@@ -596,7 +600,19 @@ export function Suppliers({ search }: { search: string }) {
                   </td>
                   <td>{new Date(purchase.createdAt).toLocaleDateString()}</td>
                   <td>
-                    {purchase.receivedAt ? (
+                    {isHistoricalPurchase(purchase) ? (
+                      <details>
+                        <summary className="cursor-pointer">
+                          Historical record · Cost basis
+                        </summary>
+                        <p>
+                          60% of quantity-weighted selling price from delivered
+                          sales. Quantities follow sales; dates use the first
+                          day of the month. Supplier identity is unverified. No
+                          stock movement.
+                        </p>
+                      </details>
+                    ) : purchase.receivedAt ? (
                       <>
                         Received
                         <p className="text-xs text-[#666]">
