@@ -1,3 +1,4 @@
+import { InventoryCards } from "./InventoryCards"
 import { ProductGallery } from "./ProductGallery"
 import { AddProductModal } from "./AddProductModal"
 import { ProductEditor } from "./ProductEditor"
@@ -1159,6 +1160,7 @@ function Inventory({
   const { inventory, restockInventory } = useStore()
   const [warehouse, setWarehouse] = useState("All Warehouses")
   const [status, setStatus] = useState("All Statuses")
+  const [view, setView] = useState<"cards" | "table">("cards")
 
   const lowItems = inventory.filter((r) => r.qty <= r.reorderLevel)
 
@@ -1174,15 +1176,6 @@ function Inventory({
     return matchesSearch && matchesWarehouse && matchesStatus
   })
 
-  const autoGeneratePO = () => {
-    lowItems.forEach((item) => restockInventory(item.sku, 30))
-    notify(
-      lowItems.length > 0
-        ? `PO-1004 fulfilled: restocked ${lowItems.length} low-stock SKUs (+30 units each).`
-        : "All SKUs are already above reorder levels.",
-    )
-  }
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#ed8b00] bg-[#fff3cf] p-3 text-[10px]">
@@ -1192,17 +1185,17 @@ function Inventory({
             <b>Low Stock Alert</b>
             <p className="text-[9px] text-[#555]">
               There are currently {lowItems.length} SKUs trending below reorder
-              levels. Auto-generating a PO restocks them immediately on both
-              Admin and Customer Storefront.
+              levels. Review stock and create a supplier purchase when
+              replenishment is needed.
             </p>
           </div>
         </div>
         <button
           type="button"
           className="secondary border-[#ed8b00] text-[#d96900]"
-          onClick={autoGeneratePO}
+          onClick={() => setStatus("Low Stock")}
         >
-          Auto-Generate PO (+30)
+          Review low stock
         </button>
       </div>
       <div className="flex flex-wrap justify-between gap-2">
@@ -1228,76 +1221,100 @@ function Inventory({
           </select>
         </div>
       </div>
-      <Card>
-        <h2 className="mb-3 text-[13px] font-semibold">
-          Inventory Level Directory
-        </h2>
-        <div className="overflow-x-auto">
-          <table className="data-table">
-            <thead>
-              <tr>
-                {[
-                  "SKU",
-                  "PRODUCT NAME",
-                  "SIZE",
-                  "COLOR",
-                  "WAREHOUSE",
-                  "QTY",
-                  "REORDER",
-                  "STATUS",
-                  "ACTION",
-                ].map((h) => (
-                  <th key={h}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => {
-                const st = getStockStatus(r.qty, r.reorderLevel)
-                return (
-                  <tr key={r.sku}>
-                    <td>
-                      <b>{r.sku}</b>
-                    </td>
-                    <td>
-                      <span className="flex min-w-40 items-center gap-2">
-                        <img
-                          src={getImageUrl(r.image)}
-                          className="size-6 rounded object-cover"
-                          alt=""
-                        />
-                        <b>{r.productName}</b>
-                      </span>
-                    </td>
-                    <td>{r.size}</td>
-                    <td>{r.color}</td>
-                    <td>{r.warehouse}</td>
-                    <td className={r.qty <= r.reorderLevel ? "text-red-600" : ""}>
-                      <b>{r.qty}</b>
-                    </td>
-                    <td>{r.reorderLevel}</td>
-                    <td>
-                      <Pill value={st} />
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          restockInventory(r.sku, 10)
-                          notify(`Restocked ${r.sku} (+10 units).`)
-                        }}
-                        className="rounded border border-[#e2e2df] px-2 py-1 text-[9px] font-semibold text-[#006b47] hover:bg-[#e8f4ec]"
+      <div className="flex gap-2" role="group" aria-label="Inventory view">
+        <button
+          className={view === "cards" ? "primary" : "secondary"}
+          aria-pressed={view === "cards"}
+          onClick={() => setView("cards")}
+        >
+          Product cards
+        </button>
+        <button
+          className={view === "table" ? "primary" : "secondary"}
+          aria-pressed={view === "table"}
+          onClick={() => setView("table")}
+        >
+          Variant table
+        </button>
+      </div>
+      {view === "cards" ? (
+        <InventoryCards rows={rows} notify={notify} />
+      ) : (
+        <Card>
+          <h2 className="mb-3 text-[13px] font-semibold">
+            Inventory Level Directory
+          </h2>
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  {[
+                    "SKU",
+                    "PRODUCT NAME",
+                    "SIZE",
+                    "COLOR",
+                    "WAREHOUSE",
+                    "QTY",
+                    "REORDER",
+                    "STATUS",
+                    "ACTION",
+                  ].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const st = getStockStatus(r.qty, r.reorderLevel)
+                  return (
+                    <tr key={r.sku}>
+                      <td>
+                        <b>{r.sku}</b>
+                      </td>
+                      <td>
+                        <span className="flex min-w-40 items-center gap-2">
+                          <img
+                            src={getImageUrl(r.image)}
+                            className="size-6 rounded object-cover"
+                            alt=""
+                          />
+                          <b>{r.productName}</b>
+                        </span>
+                      </td>
+                      <td>{r.size}</td>
+                      <td>{r.color}</td>
+                      <td>{r.warehouse}</td>
+                      <td
+                        className={
+                          r.qty <= r.reorderLevel ? "text-red-600" : ""
+                        }
                       >
-                        +10 Restock
-                      </button>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+                        <b>{r.qty}</b>
+                      </td>
+                      <td>{r.reorderLevel}</td>
+                      <td>
+                        <Pill value={st} />
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            restockInventory(r.sku, 10)
+                            notify(`Restocked ${r.sku} (+10 units).`)
+                          }}
+                          className="rounded border border-[#e2e2df] px-2 py-1 text-[9px] font-semibold text-[#006b47] hover:bg-[#e8f4ec]"
+                        >
+                          +10 Restock
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
     </div>
   )
 }

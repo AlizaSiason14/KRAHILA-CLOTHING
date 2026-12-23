@@ -1,4 +1,5 @@
 import { FormEvent, useState } from "react"
+import { usePurchaseHistory } from "../lib/usePurchaseHistory"
 import { formatMoney, useStore } from "../store"
 import { Supplier } from "../types"
 import { Card, Field } from "./ui"
@@ -65,8 +66,13 @@ export function Suppliers({ search }: { search: string }) {
   const { suppliers, purchases, inventory, saveSupplier, addPurchase, receivePurchase } = useStore()
   const [editing, setEditing] = useState<Supplier | null>(null)
   const [message, setMessage] = useState("")
+  const { allPurchases, allSuppliers, remoteIds, historyLoading, historyError, refreshHistory } = usePurchaseHistory(purchases, suppliers)
+  const historyRows = allPurchases.filter(purchase => {
+    const variant = inventory.find(item => item.sku === purchase.sku)
+    return `${purchase.id} ${allSuppliers.get(purchase.supplierId)?.name ?? ""} ${purchase.sku} ${variant?.productName ?? ""}`.toLowerCase().includes(search.toLowerCase())
+  }).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
   const visible = suppliers.filter(supplier => `${supplier.name} ${supplier.email}`.toLowerCase().includes(search.toLowerCase()))
-  const received = purchases.filter(purchase => purchase.receivedAt)
+  const received = allPurchases.filter(purchase => purchase.receivedAt)
   const spend = received.reduce((sum, purchase) => sum + purchase.quantity * purchase.unitCost, 0)
 
   function orderStock(event: FormEvent<HTMLFormElement>) {
@@ -85,10 +91,10 @@ export function Suppliers({ search }: { search: string }) {
   }
 
   return <div className="space-y-4">
-    <Card><p>Supplier and purchase records are saved in this browser. Receiving a purchase order increases stock once.</p></Card>
+    <Card><p>Purchase history includes existing Supabase records and purchases saved in this browser. Supabase records are read-only here. Receiving a browser purchase increases local stock once.</p></Card>
     <div className="grid gap-3 sm:grid-cols-4">
-      <Card><p>Active suppliers</p><strong className="text-xl">{suppliers.filter(supplier => supplier.active).length}</strong></Card>
-      <Card><p>Open purchases</p><strong className="text-xl">{purchases.length - received.length}</strong></Card>
+      <Card><p>Browser-saved active suppliers</p><strong className="text-xl">{suppliers.filter(supplier => supplier.active).length}</strong></Card>
+      <Card><p>Open purchases</p><strong className="text-xl">{allPurchases.length - received.length}</strong></Card>
       <Card><p>Received purchases</p><strong className="text-xl">{received.length}</strong></Card>
       <Card><p>Received value</p><strong className="text-xl">{formatMoney(spend)}</strong></Card>
     </div>
@@ -109,6 +115,30 @@ export function Suppliers({ search }: { search: string }) {
       <Field label="Unit cost"><input className="input" name="cost" type="number" min="0" step="0.01" required /></Field>
       <button className="primary">Create purchase order</button>
     </form><p role="status" className="mt-3">{message}</p></Card>
-    <Card><h2 className="font-bold mb-3">Purchase history</h2><div className="overflow-auto"><table className="data-table"><thead><tr>{["Supplier", "SKU", "Quantity", "Value", "Created", "Status"].map(title => <th key={title}>{title}</th>)}</tr></thead><tbody>{purchases.map(purchase => <tr key={purchase.id}><td>{suppliers.find(supplier => supplier.id === purchase.supplierId)?.name}</td><td>{purchase.sku}</td><td>{purchase.quantity}</td><td>{formatMoney(purchase.quantity * purchase.unitCost)}</td><td>{new Date(purchase.createdAt).toLocaleDateString()}</td><td>{purchase.receivedAt ? "Received" : <button className="primary" onClick={() => receivePurchase(purchase.id)}>Receive stock</button>}</td></tr>)}</tbody></table></div>{!purchases.length && <p className="py-4">No purchase orders yet.</p>}</Card>
+    <Card>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-bold">Purchase history</h2>
+        <button className="secondary" disabled={historyLoading} onClick={() => void refreshHistory()}>{historyLoading ? "Loading purchases…" : "Refresh purchase history"}</button>
+      </div>
+      <p className="mb-3 text-xs text-[#666]">Existing supplier purchases only, linked by supplier ID and inventory SKU. Customer sales are not supplier purchases.</p>
+      {historyError && <p role="alert" className="mb-3 rounded border border-amber-300 bg-amber-50 p-3 text-xs">Supabase purchase history could not be verified: {historyError} Only browser-saved records are available below. Check your Supabase connection and authorized staff access, then refresh.</p>}
+      <div className="overflow-auto"><table className="data-table">
+        <thead><tr>{["Supplier", "SKU / Product", "Quantity", "Value", "Created", "Status", "Source"].map(title => <th key={title}>{title}</th>)}</tr></thead>
+        <tbody>{historyRows.map(purchase => {
+          const variant = inventory.find(item => item.sku === purchase.sku)
+          const remote = remoteIds.has(purchase.id)
+          return <tr key={purchase.id}>
+            <td>{allSuppliers.get(purchase.supplierId)?.name || `Supplier ${purchase.supplierId}`}</td>
+            <td><b>{purchase.sku}</b><p className="text-xs text-[#666]">{variant ? `${variant.productName} · ${variant.size} · ${variant.color}` : "No matching local inventory variant"}</p><p className="text-[10px] text-[#777]">PO {purchase.id}</p></td>
+            <td>{purchase.quantity}</td>
+            <td>{formatMoney(purchase.quantity * purchase.unitCost)}</td>
+            <td>{new Date(purchase.createdAt).toLocaleDateString()}</td>
+            <td>{purchase.receivedAt ? <>Received<p className="text-xs text-[#666]">{new Date(purchase.receivedAt).toLocaleDateString()}</p></> : remote ? "Awaiting receipt" : <button className="primary" onClick={() => receivePurchase(purchase.id)}>Receive stock</button>}</td>
+            <td>{remote ? "Supabase" : "Saved in browser"}</td>
+          </tr>
+        })}</tbody>
+      </table></div>
+      {!historyRows.length && <p role="status" className="py-4">{historyLoading ? "Checking existing supplier purchases…" : search ? "No saved purchases match your search." : historyError ? "No browser-saved purchase orders. Supabase history is unavailable." : "No existing supplier purchases found for this account."}</p>}
+    </Card>
   </div>
 }
