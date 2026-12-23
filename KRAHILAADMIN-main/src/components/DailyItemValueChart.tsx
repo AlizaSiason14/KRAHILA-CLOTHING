@@ -37,6 +37,7 @@ export function DailyItemValueChart({
   const [selection, setSelection] = useState<Selection | null>(null)
   const [pinned, setPinned] = useState(false)
   const root = useRef<HTMLDivElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
   const plot = useRef<HTMLDivElement>(null)
   const hintId = useId()
   const tooltipId = useId()
@@ -63,7 +64,6 @@ export function DailyItemValueChart({
             6,
         )
     : []
-  const multiple = overlaps.length > 1
   const dateLabel = day
     ? new Intl.DateTimeFormat("en-PH", {
         month: "short",
@@ -73,19 +73,19 @@ export function DailyItemValueChart({
       }).format(new Date(`${day.day}T00:00:00Z`))
     : ""
 
+  const detailsOpen = pinned && !!active
   useEffect(() => {
-    function dismiss(event: PointerEvent) {
-      if (
-        event.target instanceof Node &&
-        !root.current?.contains(event.target)
-      ) {
-        setSelection(null)
-        setPinned(false)
-      }
+    if (!detailsOpen) return
+    const popup = dialog.current
+    const previousOverflow = document.body.style.overflow
+    popup?.showModal()
+    document.body.style.overflow = "hidden"
+    return () => {
+      popup?.close()
+      document.body.style.overflow = previousOverflow
+      plot.current?.focus({ preventScroll: true })
     }
-    document.addEventListener("pointerdown", dismiss)
-    return () => document.removeEventListener("pointerdown", dismiss)
-  }, [])
+  }, [detailsOpen])
 
   function inspect(event: MouseEvent<HTMLDivElement>) {
     if (!days.length || !categories.length) return
@@ -108,11 +108,14 @@ export function DailyItemValueChart({
       )
         closest = candidate
     }
-    setSelection((current) =>
-      current?.day === index && current.category === closest
-        ? current
-        : { day: index, category: closest },
+    // Empty chart space must not open details for a nearby point.
+    const distance = Math.hypot(
+      ((localX - x(index)) / 600) * bounds.width,
+      ((localY - y(index, closest)) / 135) * bounds.height,
     )
+    if (distance > 10) return
+    setSelection({ day: index, category: closest })
+    setPinned(true)
   }
 
   function dismissBubble() {
@@ -126,43 +129,22 @@ export function DailyItemValueChart({
     dismissBubble()
   }
 
-  function renderBubble(index: number, floating: boolean) {
+  function renderBubble(index: number) {
     if (!active || !day) return null
     const item = categories[index]
     return (
       <div
         key={item.name}
-        id={`${tooltipId}-${index}`}
-        role="tooltip"
-        aria-live={floating ? "polite" : undefined}
-        className={`pointer-events-none cursor-default rounded-xl p-3 text-xs shadow-xl ${
-          floating ? "absolute z-20 w-[220px] max-w-full" : "min-w-0"
-        }`}
+        role="group"
+        aria-label={`${item.name} item value`}
+        className="min-w-0 rounded-xl p-4 text-sm shadow-sm"
         style={{
-          ...(floating
-            ? {
-                left: `clamp(0px, calc(${(x(active.day) / 600) * 100}% - 110px), calc(100% - 220px))`,
-                ...(y(active.day, active.category) > 65
-                  ? { top: 0 }
-                  : { bottom: 0 }),
-              }
-            : {}),
           backgroundColor: item.color,
           color: bubbleTextColor(item.color),
         }}
       >
         <div className="flex items-start justify-between gap-2">
           <p className="font-medium">{dateLabel} · UTC</p>
-          {floating && (
-            <button
-              type="button"
-              aria-label="Close chart details"
-              className="pointer-events-auto -mr-1 -mt-1 grid size-6 shrink-0 place-items-center rounded hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-current"
-              onClick={closeDetails}
-            >
-              ×
-            </button>
-          )}
         </div>
         <p
           className="mt-1 line-clamp-2 break-words font-semibold"
@@ -182,10 +164,6 @@ export function DailyItemValueChart({
     <div
       ref={root}
       className="min-w-0"
-      onMouseLeave={() => {
-        if (!pinned && !root.current?.contains(document.activeElement))
-          setSelection(null)
-      }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault()
@@ -199,31 +177,13 @@ export function DailyItemValueChart({
         role="group"
         aria-label="Interactive daily item value chart"
         aria-roledescription="interactive line chart"
-        aria-describedby={`${hintId}${
-          active
-            ? ` ${overlaps.map((index) => `${tooltipId}-${index}`).join(" ")}`
-            : ""
-        }`}
+        aria-describedby={hintId}
+        aria-haspopup="dialog"
         tabIndex={0}
         className="relative mt-3 h-[180px] w-full cursor-crosshair rounded-lg outline-offset-4 focus-visible:outline-2 focus-visible:outline-[#006b47]"
-        onMouseMove={(event) => {
-          if (!pinned && !(event.target as Element).closest('[role="tooltip"]'))
-            inspect(event)
-        }}
         onClick={(event) => {
-          if ((event.target as Element).closest('[role="tooltip"]')) {
-            setPinned(true)
-            return
-          }
           plot.current?.focus({ preventScroll: true })
           inspect(event)
-          setPinned(true)
-        }}
-        onFocus={(event) => {
-          if (event.target === plot.current && days.length && categories.length)
-            setSelection(
-              (current) => current || { day: days.length - 1, category: 0 },
-            )
         }}
         onBlur={(event) => {
           if (!root.current?.contains(event.relatedTarget) && !pinned)
@@ -260,7 +220,7 @@ export function DailyItemValueChart({
               break
             case "Enter":
             case " ":
-              setPinned((current) => !current)
+              setPinned(true)
               break
             default:
               return
@@ -340,7 +300,6 @@ export function DailyItemValueChart({
                 boxShadow: `0 0 0 3px ${category.color}44`,
               }}
             />
-            {!multiple && renderBubble(active.category, true)}
           </>
         )}
       </div>
@@ -351,38 +310,49 @@ export function DailyItemValueChart({
         <span>{days[0]?.day}</span>
         <span>{days[days.length - 1]?.day}</span>
       </div>
-      {multiple && active && (
-        <div
-          role="group"
-          aria-label="Overlapping chart points"
-          aria-live="polite"
-          className="mt-3"
+      {detailsOpen && (
+        <dialog
+          ref={dialog}
+          aria-labelledby={tooltipId}
+          onCancel={(event) => {
+            event.preventDefault()
+            dismissBubble()
+          }}
+          onClose={dismissBubble}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) dismissBubble()
+          }}
+          className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-[640px] overflow-y-auto rounded-2xl border border-[#e2e2df] bg-white p-0 text-[#111] shadow-2xl backdrop:bg-black/30"
         >
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <p className="text-[11px] font-semibold text-[#555]">
-              {overlaps.length} categories at this point
-            </p>
-            <button
-              type="button"
-              aria-label="Close chart details"
-              className="grid size-7 shrink-0 place-items-center rounded border border-[#e2e2df] text-sm text-[#555] hover:bg-[#f5f5f4]"
-              onClick={closeDetails}
-            >
-              ×
-            </button>
+          <div className="p-4 sm:p-6">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h2 id={tooltipId} className="text-base font-semibold">
+                {overlaps.length === 1
+                  ? "Category at this point"
+                  : `${overlaps.length} categories at this point`}
+              </h2>
+              <button
+                type="button"
+                aria-label="Close chart details"
+                className="grid size-9 shrink-0 place-items-center rounded-lg border border-[#e2e2df] text-lg text-[#555] hover:bg-[#f5f5f4]"
+                onClick={closeDetails}
+              >
+                ×
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {overlaps.map((index) => renderBubble(index))}
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-2 2xl:grid-cols-4">
-            {overlaps.map((index) => renderBubble(index, false))}
-          </div>
-        </div>
+        </dialog>
       )}
       <p id={hintId} className="mt-2 text-[10px] text-[#777]">
-        Hover for details. Click or tap a point to keep details open.
+        Click or tap a point to view category details.
         <span className="sr-only">
           {" "}
           Focus the chart and use Left or Right to change date, Up or Down to
-          change category, Home or End to jump dates, and Escape to close
-          details.
+          change category, Home or End to jump dates, Enter or Space to open,
+          and Escape to close details.
         </span>
       </p>
       <div className="mt-3 border-t border-[#e2e2df] pt-3">
@@ -410,7 +380,6 @@ export function DailyItemValueChart({
                     }
                   if (days.length) {
                     setSelection({ day: indexOfDay, category: index })
-                    setPinned(true)
                   }
                 }}
               >
