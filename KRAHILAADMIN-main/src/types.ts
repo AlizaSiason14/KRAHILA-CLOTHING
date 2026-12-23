@@ -70,8 +70,6 @@ export interface Order {
   tax: number
   total: number
   paymentMethod: string
-  paymentStatus?: string
-  refundedSubtotal?: number
   status: OrderStatus
   createdAt: string
   channel: "Online" | "POS"
