@@ -184,14 +184,12 @@ export function InventoryCards({
                   <p className="mt-1 text-[10px] text-[#777]">
                     Average received cost / unit
                   </p>
-                  {!historyError && !historyLoading && (
+                  {!historyError && !historyLoading && receivedQty > 0 && (
                     <p
                       className="mt-1 text-[9px] text-[#777]"
                       title="Total cost of received purchases divided by total units received, across this product's variants. Pending and sample purchases are excluded."
                     >
-                      {receivedQty > 0
-                        ? `Based on ${receivedQty.toLocaleString()} units received · quantity-weighted`
-                        : "No real supplier receipts recorded"}
+                      {`Based on ${receivedQty.toLocaleString()} units received · quantity-weighted`}
                     </p>
                   )}
                 </div>
