@@ -43,6 +43,8 @@ export function DailyItemValueChart({
 }) {
   const [selection, setSelection] = useState<Selection | null>(null)
   const [pinned, setPinned] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
+  const hideTimer = useRef<number | null>(null)
   const root = useRef<HTMLDivElement>(null)
   const popup = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState<{
@@ -86,7 +88,7 @@ export function DailyItemValueChart({
       }).format(new Date(`${day.day}T00:00:00Z`))
     : ""
 
-  const detailsOpen = pinned && !!active
+  const detailsOpen = (pinned || previewing) && !!active
   const anchorX = active ? x(active.day) : 0
   const anchorY = active ? y(active.day, active.category) : 0
   useLayoutEffect(() => {
@@ -107,8 +109,7 @@ export function DailyItemValueChart({
         pointX < 0 ||
         pointX > window.innerWidth
       ) {
-        setSelection(null)
-        setPinned(false)
+        dismissBubble()
         return
       }
       const padding = 12
@@ -165,15 +166,21 @@ export function DailyItemValueChart({
         event.target instanceof Node &&
         !root.current?.contains(event.target)
       ) {
-        setSelection(null)
-        setPinned(false)
+        dismissBubble()
       }
     }
     document.addEventListener("pointerdown", outside)
     return () => document.removeEventListener("pointerdown", outside)
   }, [detailsOpen])
 
-  function inspect(event: MouseEvent<HTMLDivElement>) {
+  useEffect(() => () => cancelHide(), [])
+
+  function cancelHide() {
+    if (hideTimer.current !== null) window.clearTimeout(hideTimer.current)
+    hideTimer.current = null
+  }
+
+  function inspect(event: MouseEvent<HTMLDivElement>, pin = true) {
     if (!days.length || !categories.length) return
     const bounds = event.currentTarget.getBoundingClientRect()
     const localX = ((event.clientX - bounds.left) / bounds.width) * 600
@@ -203,13 +210,21 @@ export function DailyItemValueChart({
       dismissBubble()
       return
     }
-    setSelection({ day: index, category: closest })
-    setPinned(true)
+    cancelHide()
+    setSelection((current) =>
+      current?.day === index && current.category === closest
+        ? current
+        : { day: index, category: closest },
+    )
+    setPreviewing(!pin)
+    if (pin) setPinned(true)
   }
 
   function dismissBubble() {
+    cancelHide()
     setSelection(null)
     setPinned(false)
+    setPreviewing(false)
   }
 
   function closeDetails(event: MouseEvent<HTMLButtonElement>) {
@@ -251,6 +266,14 @@ export function DailyItemValueChart({
     <div
       ref={root}
       className="min-w-0"
+      onPointerEnter={cancelHide}
+      onPointerLeave={() => {
+        if (!pinned && previewing) {
+          cancelHide()
+          // Give the pointer time to cross the small gap into the cloud.
+          hideTimer.current = window.setTimeout(dismissBubble, 120)
+        }
+      }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault()
@@ -272,13 +295,16 @@ export function DailyItemValueChart({
         aria-controls={detailsOpen ? tooltipId : undefined}
         tabIndex={0}
         className="relative mt-3 h-[180px] w-full cursor-crosshair rounded-lg outline-offset-4 focus-visible:outline-2 focus-visible:outline-[#006b47]"
+        onPointerMove={(event) => {
+          if (!pinned && event.pointerType !== "touch") inspect(event, false)
+        }}
         onClick={(event) => {
           plot.current?.focus({ preventScroll: true })
           inspect(event)
         }}
         onBlur={(event) => {
           if (!root.current?.contains(event.relatedTarget) && !pinned)
-            setSelection(null)
+            dismissBubble()
         }}
         onKeyDown={(event) => {
           if (
@@ -317,6 +343,8 @@ export function DailyItemValueChart({
               return
           }
           event.preventDefault()
+          cancelHide()
+          setPreviewing(false)
           setSelection(next)
         }}
       >
@@ -400,8 +428,11 @@ export function DailyItemValueChart({
           id={tooltipId}
           role="group"
           aria-label="Chart point popup"
+          onPointerEnter={cancelHide}
           aria-live="polite"
-          className="fixed z-40 cursor-default"
+          className={`fixed z-40 cursor-default ${
+            pinned ? "pointer-events-auto" : "pointer-events-none"
+          }`}
           style={{
             width:
               overlaps.length > 1
@@ -430,7 +461,7 @@ export function DailyItemValueChart({
             <button
               type="button"
               aria-label="Close chart details"
-              className="absolute -right-2 -top-2 z-10 grid size-7 place-items-center rounded-full border border-[#e2e2df] bg-white text-base text-[#333] shadow-sm hover:bg-[#f5f5f4] focus-visible:outline-2 focus-visible:outline-[#006b47]"
+              className="pointer-events-auto absolute -right-2 -top-2 z-10 grid size-7 place-items-center rounded-full border border-[#e2e2df] bg-white text-base text-[#333] shadow-sm hover:bg-[#f5f5f4] focus-visible:outline-2 focus-visible:outline-[#006b47]"
               onClick={closeDetails}
             >
               ×
@@ -455,7 +486,7 @@ export function DailyItemValueChart({
         <span>{days[days.length - 1]?.day}</span>
       </div>
       <p id={hintId} className="mt-2 text-[10px] text-[#777]">
-        Click or tap a point to view category details.
+        Hover over a point for details. Click or tap to keep the cloud open.
         <span className="sr-only">
           {" "}
           Focus the chart and use Left or Right to change date, Up or Down to
@@ -487,6 +518,8 @@ export function DailyItemValueChart({
                       }
                     }
                   if (days.length) {
+                    cancelHide()
+                    setPreviewing(false)
                     setSelection({ day: indexOfDay, category: index })
                   }
                 }}

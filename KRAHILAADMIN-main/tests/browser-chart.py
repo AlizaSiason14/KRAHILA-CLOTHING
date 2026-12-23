@@ -84,24 +84,37 @@ def expect_bubbles(page, day, values):
         expect(bubble).to_contain_text('UTC')
         color = page.get_by_role('button', name='Inspect '+category, exact=True).locator('span').first.evaluate('(node)=>getComputedStyle(node).backgroundColor')
         assert bubble.evaluate('(node)=>getComputedStyle(node).backgroundColor') == color
-    bounds = popup.bounding_box()
-    viewport = page.viewport_size
-    assert bounds['x'] >= 0 and bounds['x']+bounds['width'] <= viewport['width']
-    assert bounds['y'] >= 0 and bounds['y']+bounds['height'] <= viewport['height']
+    # Measure the cloud and marker in one browser turn, so background refreshes
+    # cannot mix positions from different layout frames.
+    page.wait_for_function("""cloud => {
+        const marker = document.querySelector('[aria-roledescription="interactive line chart"] span.shadow-md');
+        if (!cloud.isConnected || !marker) return false;
+        const box = cloud.getBoundingClientRect(), dot = marker.getBoundingClientRect();
+        const center = dot.y + dot.height / 2;
+        if (box.height > Math.max(center-26, innerHeight-center-26)) return true;
+        return Math.abs(Math.min(Math.abs(box.bottom-center), Math.abs(box.top-center))-14)<2;
+    }""", arg=popup.element_handle())
+    metrics = popup.evaluate("""node => {
+        const rect = element => { const r=element.getBoundingClientRect(); return {x:r.x,y:r.y,width:r.width,height:r.height}; };
+        return {bounds:rect(node),marker:rect(document.querySelector('[aria-roledescription="interactive line chart"] span.shadow-md')),
+            boxes:Array.from(node.querySelectorAll('[role="group"]')).map(rect), width:innerWidth,height:innerHeight};
+    }""")
+    bounds = metrics['bounds']
+    assert bounds['x'] >= 0 and bounds['x']+bounds['width'] <= metrics['width']
+    assert bounds['y'] >= 0 and bounds['y']+bounds['height'] <= metrics['height']
     expect(page.get_by_role('button', name='Close chart details', exact=True)).to_have_count(1)
     expect(page.locator('dialog[open]')).to_have_count(0)
     assert page.evaluate('document.body.style.overflow') != 'hidden'
     assert popup.evaluate('(node)=>getComputedStyle(node).position') == 'fixed'
-    marker = page.get_by_role('group', name='Interactive daily item value chart', exact=True).locator('span.shadow-md').bounding_box()
+    marker = metrics['marker']
     center_y = marker['y'] + marker['height']/2
-    if bounds['height'] <= max(center_y-26, viewport['height']-center_y-26):
+    if bounds['height'] <= max(center_y-26, metrics['height']-center_y-26):
         gap = min(abs(bounds['y']+bounds['height']-center_y), abs(bounds['y']-center_y))
         assert abs(gap-14) < 2, (bounds, marker, gap)
-    boxes = [bubbles.nth(index).bounding_box() for index in range(len(values))]
+    boxes = metrics['boxes']
     for index, box in enumerate(boxes):
         for other in boxes[index+1:]:
             assert box['x']+box['width'] <= other['x'] or other['x']+other['width'] <= box['x'] or box['y']+box['height'] <= other['y'] or other['y']+other['height'] <= box['y'], (box, other)
-
 
 
 ZERO_VALUES = {'Outerwear': '₱0.00', 'Denim': '₱0.00', 'Tops': '₱0.00', 'Uncategorized / archived': '₱0.00'}
@@ -116,7 +129,17 @@ with sync_playwright() as playwright:
     popup = page.get_by_role('group', name='Chart point popup', exact=True)
     expect(popup).to_have_count(0)
     expect(plot.locator('svg polyline')).to_have_count(4)
+    # Hover previews appear immediately and update as the pointer changes points.
     page.mouse.move(**point(plot, 27, 1240))
+    expect_bubbles(page, DAY, {'Outerwear': '₱1,240.00'})
+    page.mouse.move(**point(plot, 27, 680))
+    expect_bubbles(page, DAY, {'Denim': '₱680.00'})
+    page.mouse.move(5, 5)
+    expect(popup).to_have_count(0)
+    # Hovered zero-value overlaps show every category and clear after leaving.
+    page.mouse.move(**point(plot, 29, 0))
+    expect_bubbles(page, TODAY, ZERO_VALUES)
+    page.mouse.move(5, 5)
     expect(popup).to_have_count(0)
     plot.click(position={'x': 50, 'y': 15})
     expect(popup).to_have_count(0)
@@ -125,6 +148,12 @@ with sync_playwright() as playwright:
     plot.focus()
     expect(popup).to_have_count(0)
     page.mouse.click(**point(plot, 27, 1240))
+    expect_bubbles(page, DAY, {'Outerwear': '₱1,240.00'})
+    # Pinning freezes the selected point even when another point is hovered.
+    page.mouse.move(**point(plot, 27, 680))
+    expect_bubbles(page, DAY, {'Outerwear': '₱1,240.00'})
+    page.mouse.move(5, 5)
+    page.wait_for_timeout(180)
     expect_bubbles(page, DAY, {'Outerwear': '₱1,240.00'})
     page.get_by_role('button', name='Close chart details', exact=True).click()
     expect(popup).to_have_count(0)
@@ -176,7 +205,7 @@ with sync_playwright() as playwright:
         page.set_viewport_size({'width': width, 'height': 1000})
         plot.scroll_into_view_if_needed()
         page.mouse.move(**point(plot, 29, 0))
-        expect(popup).to_have_count(0)
+        expect_bubbles(page, TODAY, ZERO_VALUES)
         page.mouse.click(**point(plot, 29, 0))
         expect_bubbles(page, TODAY, ZERO_VALUES)
         if artifact_dir and width in [1440, 390]:
@@ -247,4 +276,4 @@ with sync_playwright() as playwright:
     expect(touch.get_by_role('group', name='Chart point popup', exact=True)).to_have_count(0)
     assert not errors, errors
     browser.close()
-    print('PASS anchored non-modal cloud popups, transparent page interaction, scroll tracking, overlapping colored bubbles, keyboard dismissal without focus trapping, year/month filters, desktop/mobile bounds, and touch.')
+    print('PASS hover previews and hover dismissal, click-pinned details that ignore other hovered points, overlapping colored clouds, outside/Escape dismissal, scroll tracking, keyboard, year/month filters, desktop/mobile layouts, and touch.')
