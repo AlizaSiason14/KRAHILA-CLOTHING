@@ -182,8 +182,18 @@ export function InventoryCards({
                         : formatMoney(cost, settings.currencySymbol)}
                   </strong>
                   <p className="mt-1 text-[10px] text-[#777]">
-                    Avg received cost
+                    Average received cost / unit
                   </p>
+                  {!historyError && !historyLoading && (
+                    <p
+                      className="mt-1 text-[9px] text-[#777]"
+                      title="Total cost of received purchases divided by total units received, across this product's variants. Pending and sample purchases are excluded."
+                    >
+                      {receivedQty > 0
+                        ? `Based on ${receivedQty.toLocaleString()} units received · quantity-weighted`
+                        : "No real supplier receipts recorded"}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <strong className="text-xs">

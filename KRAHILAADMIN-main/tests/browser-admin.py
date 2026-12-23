@@ -323,10 +323,12 @@ with sync_playwright() as playwright:
     nav(page, 'Suppliers')
     nav(page, 'Refresh purchasing')
     sample_row = page.locator('tr').filter(has_text='PO sample-history-test')
-    expect(sample_row).to_contain_text('Sample history · no stock change')
+    expect(sample_row).to_have_count(0)
     expect(sample_row.get_by_role('button', name='Receive stock')).to_have_count(0)
     nav(page, 'Inventory')
     expect(card.get_by_text('₱12.50', exact=True)).to_be_visible()
+    expect(card.get_by_text('Average received cost / unit', exact=True)).to_be_visible()
+    expect(card.get_by_text('Based on 7 units received · quantity-weighted', exact=True)).to_be_visible()
     assert backend.inventory[0]['qty'] == 41
     backend.purchases.pop()
     print('PASS inventory receipt costs, real sales counts, shared edit confirmation/errors, mobile cards, history search and retry', flush=True)

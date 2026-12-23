@@ -244,7 +244,12 @@ export function Suppliers({ search }: { search: string }) {
       .toLowerCase()
       .includes(search.toLowerCase()),
   )
-  const historyRows = purchases
+  const isSamplePurchase = (purchase: { supplierId: string }) =>
+    purchase.supplierId === "00000000-0000-4000-8000-000000002026"
+  const operationalPurchases = purchases.filter(
+    (purchase) => !isSamplePurchase(purchase),
+  )
+  const historyRows = operationalPurchases
     .filter((purchase) => {
       const variant = inventory.find((item) => item.sku === purchase.sku)
       const supplier = suppliers.find((item) => item.id === purchase.supplierId)
@@ -253,11 +258,6 @@ export function Suppliers({ search }: { search: string }) {
         .includes(search.toLowerCase())
     })
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-  const isSamplePurchase = (purchase: { supplierId: string }) =>
-    purchase.supplierId === "00000000-0000-4000-8000-000000002026"
-  const operationalPurchases = purchases.filter(
-    (purchase) => !isSamplePurchase(purchase),
-  )
   const received = operationalPurchases.filter(
     (purchase) => purchase.receivedAt,
   )
@@ -547,8 +547,9 @@ export function Suppliers({ search }: { search: string }) {
       <Card>
         <h2 className="font-bold mb-3">Purchase history</h2>
         <p className="mb-3 text-xs text-[#666]">
-          Sample history uses estimated costs and dates from sample sales. It
-          does not affect real costs, purchasing totals, or stock.
+          Real supplier purchases from Supabase. Received purchases contribute
+          to inventory cost; pending purchases are excluded until stock is
+          received.
         </p>
         <div className="overflow-auto">
           <table className="data-table">
@@ -558,6 +559,7 @@ export function Suppliers({ search }: { search: string }) {
                   "Supplier",
                   "SKU / Product",
                   "Quantity",
+                  "Unit cost",
                   "Value",
                   "Created",
                   "Status",
@@ -584,6 +586,9 @@ export function Suppliers({ search }: { search: string }) {
                   </td>
                   <td>{purchase.quantity}</td>
                   <td>
+                    {formatMoney(purchase.unitCost, settings.currencySymbol)}
+                  </td>
+                  <td>
                     {formatMoney(
                       purchase.quantity * purchase.unitCost,
                       settings.currencySymbol,
@@ -591,9 +596,7 @@ export function Suppliers({ search }: { search: string }) {
                   </td>
                   <td>{new Date(purchase.createdAt).toLocaleDateString()}</td>
                   <td>
-                    {isSamplePurchase(purchase) ? (
-                      "Sample history · no stock change"
-                    ) : purchase.receivedAt ? (
+                    {purchase.receivedAt ? (
                       <>
                         Received
                         <p className="text-xs text-[#666]">
@@ -628,7 +631,7 @@ export function Suppliers({ search }: { search: string }) {
                 ? "Purchase history could not be verified. Refresh after resolving the connection error."
                 : search
                   ? "No purchases match your search."
-                  : "No purchase orders yet."}
+                  : "No real purchase orders yet."}
           </p>
         )}
       </Card>
