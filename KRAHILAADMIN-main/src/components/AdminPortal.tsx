@@ -1,9 +1,29 @@
 import { InventoryCards } from "./InventoryCards"
+import { DailyItemValueChart } from "./DailyItemValueChart"
+import { verifiedAdminAccess } from "../lib/admin-access"
+import {
+  AdminMfaChallenge,
+  AdminPasswordReset,
+  AdminSecurity,
+} from "./AdminSecurity"
+import { Reports } from "./Reports"
+import {
+  chartPeriod,
+  dailyCategoryTrend,
+  filterReportOrders,
+  orderDay,
+} from "../lib/analytics"
+import { downloadOrderDocuments } from "../lib/order-documents"
+import { DetailDrawer } from "./DetailDrawer"
+import { AdminProfile } from "./AdminProfile"
+import type { User } from "@supabase/supabase-js"
+import { AdminLoading } from "./AdminLoading"
 import { ProductGallery } from "./ProductGallery"
 import { AddProductModal } from "./AddProductModal"
 import { ProductEditor } from "./ProductEditor"
 import { Suppliers, Transactions } from "./Operations"
-import { FormEvent, useState } from "react"
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react"
+import { supabase } from "../lib/supabase"
 import {
   ASSETS_BASE,
   formatMoney,
@@ -14,7 +34,10 @@ import {
 import { AdminPage, Order, OrderItem, OrderStatus } from "../types"
 import { Bar, Card, Field, Kpi, OrderTable, Pair, Pill, Toggle } from "./ui"
 
-const nav: { page: AdminPage; icon: string }[] = [
+const nav: {
+  page: AdminPage
+  icon: string
+}[] = [
   { page: "Dashboard", icon: "6c0c0.svg" },
   { page: "Products", icon: "227e3.svg" },
   { page: "Inventory", icon: "f14a9.svg" },
@@ -47,9 +70,89 @@ export function AdminPortal({
   notify: (msg: string) => void
   onSwitchToCustomer: () => void
 }) {
-  const { settings, inventory, orders, ordersError, ordersLoading, ordersSaving } = useStore()
+  const {
+    settings,
+    inventory,
+    orders,
+    ordersError,
+    ordersLoading,
+    ordersSaving,
+    catalogLoading,
+  } = useStore()
   const [loggedIn, setLoggedIn] = useState(false)
-  const [role, setRole] = useState("Admin")
+  const [adminUser, setAdminUser] = useState<User | null>(null)
+  const [checkingSession, setCheckingSession] = useState(true)
+  const [factorId, setFactorId] = useState<string | null>(null)
+  const [recovering, setRecovering] = useState(
+    () =>
+      new URLSearchParams(window.location.hash.slice(1)).get("type") ===
+      "recovery",
+  )
+  const [sessionError, setSessionError] = useState("")
+  const sessionRequest = useRef(0)
+  const refreshSession = useCallback(async () => {
+    const request = ++sessionRequest.current
+    try {
+      const access = await verifiedAdminAccess(supabase)
+      if (request === sessionRequest.current) {
+        setAdminUser(access.user)
+        setFactorId(access.factorId)
+        setLoggedIn(Boolean(access.user) && !access.factorId)
+        setSessionError("")
+      }
+      return access
+    } catch (error) {
+      if (request === sessionRequest.current) {
+        setLoggedIn(false)
+        setAdminUser(null)
+        setFactorId(null)
+        setSessionError(
+          error instanceof Error
+            ? error.message
+            : "Unable to verify the admin session.",
+        )
+      }
+      throw error
+    } finally {
+      if (request === sessionRequest.current) setCheckingSession(false)
+    }
+  }, [])
+  useEffect(() => {
+    let mounted = true
+    void refreshSession().catch(() => {})
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY") setRecovering(true)
+      setTimeout(() => {
+        if (mounted) void refreshSession().catch(() => {})
+      }, 0)
+    })
+    return () => {
+      mounted = false
+      sessionRequest.current++
+      data.subscription.unsubscribe()
+    }
+  }, [refreshSession])
+
+  async function signIn(email: string, password: string) {
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    })
+    if (error) throw error
+    const access = await refreshSession()
+    if (!access.user) {
+      await supabase.auth.signOut()
+      throw new Error("This account does not have administrator permission.")
+    }
+  }
+
+  async function signOut() {
+    const result = await supabase.auth.signOut()
+    if (result.error) throw result.error
+    await refreshSession()
+  }
+
+  const role = "Admin"
   const [page, setPage] = useState<AdminPage>("Dashboard")
   const [search, setSearch] = useState("")
   const [notificationsOpen, setNotificationsOpen] = useState(false)
@@ -60,12 +163,48 @@ export function AdminPortal({
   ).length
   const pendingOrdersCount = orders.filter((o) => o.status === "Pending").length
 
+  if (checkingSession) return <AdminLoading />
+  if (recovering)
+    return (
+      <AdminPasswordReset
+        onCancel={async () => {
+          await signOut()
+          setRecovering(false)
+          window.history.replaceState(
+            null,
+            "",
+            window.location.pathname + window.location.search,
+          )
+        }}
+        onDone={async () => {
+          await signOut()
+          setRecovering(false)
+          window.history.replaceState(
+            null,
+            "",
+            window.location.pathname + window.location.search,
+          )
+          notify("Password updated. Sign in with your new password.")
+        }}
+      />
+    )
+  if (factorId)
+    return (
+      <AdminMfaChallenge
+        factorId={factorId}
+        onVerified={async () => {
+          await refreshSession()
+        }}
+        onCancel={signOut}
+      />
+    )
+  if (loggedIn && catalogLoading) return <AdminLoading dashboard />
+
   if (!loggedIn) {
     return (
       <AdminLogin
-        role={role}
-        setRole={setRole}
-        onLogin={() => setLoggedIn(true)}
+        externalError={sessionError}
+        onLogin={signIn}
         onSwitchToCustomer={onSwitchToCustomer}
         notify={notify}
       />
@@ -78,14 +217,26 @@ export function AdminPortal({
         page={page}
         role={role}
         brandName={settings.brandName}
+        profileName={
+          adminUser?.user_metadata?.full_name || adminUser?.email || "Admin"
+        }
+        profileImage={getImageUrl(
+          adminUser?.user_metadata?.avatar_url || "6ab10.png",
+        )}
         setPage={(next) => {
           setPage(next)
           setSearch("")
         }}
         onSwitchToCustomer={onSwitchToCustomer}
       />
-      <main className="min-h-dvh md:ml-[184px]">
-        <header className="sticky top-0 z-20 flex h-[51px] items-center justify-between border-b border-[#e2e2df] bg-white px-4 md:px-6">
+      <main
+        className={`min-h-dvh md:ml-[184px] ${
+          page === "Sales"
+            ? "xl:flex xl:h-dvh xl:min-h-0 xl:flex-col xl:overflow-hidden"
+            : ""
+        }`}
+      >
+        <header className="sticky top-0 z-20 flex h-[51px] shrink-0 items-center justify-between border-b border-[#e2e2df] bg-white px-4 md:px-6">
           <div className="flex items-center gap-3">
             <h1 className="text-[18px] font-bold">{titles[page]}</h1>
             <span className="hidden rounded-full bg-[#e8f4ec] px-2 py-0.5 text-[9px] font-semibold text-[#006b47] sm:inline-block">
@@ -94,7 +245,11 @@ export function AdminPortal({
           </div>
           <div className="flex items-center gap-2.5">
             <label className="hidden h-[26px] w-[228px] items-center gap-2 rounded-md border border-[#e2e2df] px-2.5 sm:flex">
-              <img src={`${ASSETS_BASE}/39b41.svg`} className="size-3.5" alt="" />
+              <img
+                src={`${ASSETS_BASE}/39b41.svg`}
+                className="size-3.5"
+                alt=""
+              />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -132,9 +287,11 @@ export function AdminPortal({
               aria-label="Open profile"
             >
               <img
-                src={`${ASSETS_BASE}/6ab10.png`}
+                src={getImageUrl(
+                  adminUser?.user_metadata?.avatar_url || "6ab10.png",
+                )}
                 className="size-7 rounded-full object-cover"
-                alt="Laurent Dupont"
+                alt={adminUser?.user_metadata?.full_name || "Admin profile"}
               />
             </button>
           </div>
@@ -142,18 +299,24 @@ export function AdminPortal({
             <div className="absolute right-14 top-12 z-40 w-64 rounded-xl border border-[#e2e2df] bg-white p-3 text-xs shadow-xl">
               <b>Notifications</b>
               <p className="mt-2 border-t border-[#e2e2df] pt-2">
-                {lowStockCount} inventory SKU{lowStockCount === 1 ? "" : "s"} below reorder level.
+                {lowStockCount} inventory SKU{lowStockCount === 1 ? "" : "s"}{" "}
+                below reorder level.
               </p>
               <p className="mt-2">
-                {pendingOrdersCount} pending online order{pendingOrdersCount === 1 ? "" : "s"} awaiting fulfillment.
+                {pendingOrdersCount} pending online order
+                {pendingOrdersCount === 1 ? "" : "s"} awaiting fulfillment.
               </p>
             </div>
           )}
           {profileOpen && (
             <div className="absolute right-4 top-12 z-40 w-48 rounded-xl border border-[#e2e2df] bg-white p-2 text-xs shadow-xl">
               <div className="px-2 py-2">
-                <b>Laurent Dupont</b>
-                <p className="text-[#888880]">Creative Director · {role}</p>
+                <b>
+                  {adminUser?.user_metadata?.full_name ||
+                    adminUser?.email ||
+                    "Admin"}
+                </b>
+                <p className="break-all text-[#888880]">{adminUser?.email}</p>
               </div>
               <button
                 type="button"
@@ -175,7 +338,10 @@ export function AdminPortal({
               <button
                 type="button"
                 className="w-full rounded-md px-2 py-2 text-left text-red-600 hover:bg-red-50"
-                onClick={() => setLoggedIn(false)}
+                onClick={() => {
+                  void supabase.auth.signOut()
+                  setLoggedIn(false)
+                }}
               >
                 Sign out
               </button>
@@ -201,9 +367,26 @@ export function AdminPortal({
           ))}
         </div>
 
-        <div className="p-4 md:p-6">
-          {ordersError && <p role="alert" className="card mb-4 text-red-700">Supabase transactions · {ordersError}</p>}
-          {(ordersLoading || ordersSaving) && <p role="status" className="mb-3 text-xs">Syncing transactions with Supabase…</p>}
+        <div
+          className={`p-4 md:p-6 ${
+            page === "Sales"
+              ? "xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:overflow-hidden"
+              : ""
+          }`}
+        >
+          {ordersError && (
+            <p role="alert" className="card mb-4 shrink-0 text-red-700">
+              Supabase transactions · {ordersError}
+            </p>
+          )}
+          {(ordersLoading || ordersSaving) && (
+            <p
+              role="status"
+              className={`mb-3 text-xs ${page === "Sales" ? "xl:sr-only" : ""}`}
+            >
+              Syncing transactions with Supabase…
+            </p>
+          )}
           {page === "Dashboard" && (
             <Dashboard search={search} setPage={setPage} />
           )}
@@ -211,12 +394,28 @@ export function AdminPortal({
           {page === "Transactions" && <Transactions search={search} />}
           {page === "Products" && <Products search={search} notify={notify} />}
           {page === "Inventory" && (
-            <Inventory search={search} notify={notify} />
+            <Inventory
+              search={search}
+              notify={notify}
+              onPurchase={() => setPage("Suppliers")}
+            />
           )}
           {page === "Customers" && <Customers search={search} />}
           {page === "Sales" && <Sales search={search} notify={notify} />}
           {page === "Reports" && <Reports notify={notify} />}
-          {page === "Settings" && <Settings notify={notify} />}
+          {page === "Settings" && (
+            <div className="space-y-4">
+              {adminUser && (
+                <AdminProfile
+                  key={adminUser.id}
+                  user={adminUser}
+                  onSaved={setAdminUser}
+                />
+              )}
+              <AdminSecurity />
+              <Settings notify={notify} />
+            </div>
+          )}
           {page === "Staff" && <Staff search={search} notify={notify} />}
         </div>
       </main>
@@ -225,29 +424,70 @@ export function AdminPortal({
 }
 
 function AdminLogin({
-  role,
-  setRole,
+  externalError,
   onLogin,
   onSwitchToCustomer,
   notify,
 }: {
-  role: string
-  setRole: (r: string) => void
-  onLogin: () => void
+  externalError: string
+  onLogin: (email: string, password: string) => Promise<void>
   onSwitchToCustomer: () => void
   notify: (s: string) => void
 }) {
   const [show, setShow] = useState(false)
-  const [mfa, setMfa] = useState(true)
-  const [email, setEmail] = useState("director@krahilaclothingline.com")
-  const [password, setPassword] = useState("enterprise12")
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
 
-  const submit = (e: FormEvent) => {
+  const [signingIn, setSigningIn] = useState(false)
+  const [loginError, setLoginError] = useState("")
+  const [recoveryMessage, setRecoveryMessage] = useState("")
+  const [sendingRecovery, setSendingRecovery] = useState(false)
+
+  async function recover() {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setLoginError("Enter your account email address first.")
+      return
+    }
+    if (sendingRecovery || signingIn) return
+    setSendingRecovery(true)
+    setLoginError("")
+    setRecoveryMessage("")
+    try {
+      const result = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: window.location.origin + window.location.pathname,
+      })
+      if (result.error) throw result.error
+      setRecoveryMessage(
+        "If this email has an account, check its inbox for a password reset link.",
+      )
+    } catch (error) {
+      setLoginError(
+        error instanceof Error
+          ? error.message
+          : "Unable to request a reset link.",
+      )
+    } finally {
+      setSendingRecovery(false)
+    }
+  }
+
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!email || !password) {
       return notify("Enter your email address and password.")
     }
-    onLogin()
+    if (signingIn) return
+    setSigningIn(true)
+    setLoginError("")
+    try {
+      await onLogin(email, password)
+    } catch (error) {
+      setLoginError(
+        error instanceof Error ? error.message : "Unable to sign in.",
+      )
+    } finally {
+      setSigningIn(false)
+    }
   }
 
   return (
@@ -265,17 +505,9 @@ function AdminLogin({
             Apparel Enterprise Admin Portal
           </p>
         </div>
-        <Field label="Select Access Role">
-          <select
-            className="input border-[#111] font-semibold"
-            value={role}
-            onChange={(e) => setRole(e.target.value)}
-          >
-            <option>Admin</option>
-            <option>Store Manager</option>
-            <option>Cashier</option>
-          </select>
-        </Field>
+        <p className="mb-4 text-sm text-[#555]">
+          Administrator access is assigned to your account.
+        </p>
         <Field label="Email Address">
           <input
             className="input"
@@ -284,53 +516,62 @@ function AdminLogin({
             type="email"
           />
         </Field>
-        <Field
-          label={
-            <span className="flex justify-between">
-              <span>Password</span>
-              <button
-                type="button"
-                className="text-[#3c3b6e] underline"
-                onClick={() =>
-                  notify("A recovery link has been sent to your email.")
-                }
-              >
-                Forgot Password?
-              </button>
-            </span>
-          }
-        >
+        <div className="mb-4">
+          <div className="mb-1.5 flex justify-between text-[10px] font-medium text-[#555552]">
+            <label htmlFor="admin-password">Password</label>
+            <button
+              type="button"
+              className="text-[#3c3b6e] underline"
+              disabled={sendingRecovery || signingIn}
+              onClick={() => void recover()}
+            >
+              Forgot Password?
+            </button>
+          </div>
           <div className="relative">
             <input
+              id="admin-password"
               className="input pr-10"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(event) => setPassword(event.target.value)}
               type={show ? "text" : "password"}
+              autoComplete="current-password"
             />
             <button
               type="button"
+              aria-label={show ? "Hide password" : "Show password"}
               className="absolute right-3 top-1/2 -translate-y-1/2"
               onClick={() => setShow(!show)}
             >
-              <img
-                src={`${ASSETS_BASE}/663fd.svg`}
-                className="size-4"
-                alt="Show password"
-              />
+              <img src={`${ASSETS_BASE}/663fd.svg`} className="size-4" alt="" />
             </button>
           </div>
-        </Field>
-        <div className="mb-5 flex items-center justify-between">
-          <div>
-            <p className="text-sm font-medium">Multi-Factor Authentication</p>
-            <p className="text-[11px] text-[#888880]">
-              Require biometric verify token
-            </p>
-          </div>
-          <Toggle value={mfa} onChange={setMfa} />
         </div>
-        <button className="primary w-full py-3.5 text-xs" type="submit">
-          Sign In to Admin Dashboard
+        <p className="mb-4 text-[11px] text-[#777]">
+          Enrolled authenticators require a verification code after your
+          password.
+        </p>
+        {recoveryMessage && (
+          <p role="status" className="mb-4 text-sm text-[#006b47]">
+            {recoveryMessage}
+          </p>
+        )}
+        {externalError && (
+          <p role="alert" className="mb-4 text-sm text-red-700">
+            {externalError}
+          </p>
+        )}
+        {loginError && (
+          <p role="alert" className="mb-4 text-sm text-red-700">
+            {loginError}
+          </p>
+        )}
+        <button
+          className="primary w-full py-3.5 text-xs"
+          type="submit"
+          disabled={signingIn || sendingRecovery}
+        >
+          {signingIn ? "Signing in…" : "Sign In to Admin Dashboard"}
         </button>
         <div className="mt-4 border-t border-[#e2e2df] pt-4 text-center">
           <button
@@ -350,12 +591,16 @@ function Sidebar({
   page,
   role,
   brandName,
+  profileName,
+  profileImage,
   setPage,
   onSwitchToCustomer,
 }: {
   page: AdminPage
   role: string
   brandName: string
+  profileName: string
+  profileImage: string
   setPage: (p: AdminPage) => void
   onSwitchToCustomer: () => void
 }) {
@@ -365,9 +610,7 @@ function Sidebar({
         <div className="grid size-5 place-items-center rounded-[3px] bg-[#111] text-[10px] font-bold text-white">
           K
         </div>
-        <div className="text-[12px] font-bold leading-[14px]">
-          {brandName}
-        </div>
+        <div className="text-[12px] font-bold leading-[14px]">{brandName}</div>
       </div>
       <nav className="flex-1 px-4">
         {nav.map((item) => (
@@ -379,7 +622,11 @@ function Sidebar({
               page === item.page ? "bg-[#f2f2f1] font-semibold" : "text-[#444]"
             }`}
           >
-            <img src={`${ASSETS_BASE}/${item.icon}`} className="size-4" alt="" />
+            <img
+              src={`${ASSETS_BASE}/${item.icon}`}
+              className="size-4"
+              alt=""
+            />
             {item.page}
             {page === item.page && (
               <span className="absolute right-2 h-3 w-[3px] rounded bg-[#00704a]" />
@@ -398,12 +645,12 @@ function Sidebar({
       </div>
       <div className="m-4 mt-2 flex items-center gap-2 border-t border-[#e2e2df] pt-3">
         <img
-          src={`${ASSETS_BASE}/0b0e7.png`}
+          src={profileImage}
           className="size-6 rounded-full object-cover"
           alt=""
         />
         <div className="min-w-0 text-[9px]">
-          <b className="block truncate text-[10px]">Laurent Dupont</b>
+          <b className="block truncate text-[10px]">{profileName}</b>
           <span className="text-[#777]">{role}</span>
         </div>
       </div>
@@ -419,16 +666,39 @@ function Dashboard({
   setPage: (p: AdminPage) => void
 }) {
   const { orders, inventory, products, settings } = useStore()
-  const activeOrders = orders.filter((o) => o.status !== "Voided")
+  const operationalOrders = filterReportOrders(orders)
+  const activeOrders = operationalOrders.filter((o) => o.status !== "Voided")
   const totalRevenue = activeOrders.reduce((sum, o) => sum + o.total, 0)
   const totalUnits = activeOrders.reduce(
     (sum, o) => sum + o.items.reduce((s, it) => s + it.qty, 0),
     0,
   )
-  const avgDailyRevenue = Math.round(totalRevenue / 30)
-  const lowStockCount = inventory.filter(
-    (i) => i.qty <= i.reorderLevel,
-  ).length
+  const today = new Date().toISOString().slice(0, 10)
+  const [chartYear, setChartYear] = useState("")
+  const [chartMonth, setChartMonth] = useState("")
+  const period = chartPeriod(today, chartYear, chartMonth)
+  const years = [
+    ...new Set([
+      today.slice(0, 4),
+      ...operationalOrders.map((order) =>
+        orderDay(order.createdAt)!.slice(0, 4),
+      ),
+    ]),
+  ]
+    .sort()
+    .reverse()
+  const recentOrders = filterReportOrders(activeOrders, period)
+  const avgDailyRevenue =
+    recentOrders.reduce(
+      (sum, order) =>
+        sum +
+        order.items.reduce(
+          (value, item) => value + item.qty * item.unitPrice,
+          0,
+        ),
+      0,
+    ) / period.days
+  const lowStockCount = inventory.filter((i) => i.qty <= i.reorderLevel).length
 
   const categoryMap = new Map(products.map((p) => [p.id, p.category]))
   const categoryColors: Record<string, string> = {
@@ -446,8 +716,9 @@ function Dashboard({
   }
   for (const order of activeOrders) {
     for (const item of order.items) {
-      const cat = categoryMap.get(item.productId) || "Outerwear"
-      categoryTotals[cat] = (categoryTotals[cat] || 0) + item.qty * item.unitPrice
+      const cat = categoryMap.get(item.productId) || "Uncategorized / archived"
+      categoryTotals[cat] =
+        (categoryTotals[cat] || 0) + item.qty * item.unitPrice
     }
   }
   const totalCatRev = Object.values(categoryTotals).reduce((a, b) => a + b, 0)
@@ -456,26 +727,38 @@ function Dashboard({
       name,
       rev,
       pct: totalCatRev > 0 ? Math.round((rev / totalCatRev) * 100) : 0,
-      color: categoryColors[name] || "#006b47",
     }))
     .sort((a, b) => b.rev - a.rev)
     .slice(0, 4)
+    .map((category, index) => ({
+      ...category,
+      color:
+        categoryColors[category.name] ||
+        ["#7c3f65", "#007c91", "#a84632", "#526334"][index],
+    }))
 
-  const maxCatRev = Math.max(...categoryStats.map((c) => c.rev), 1)
-  const trendSlots = 7
-  const trendX = [8, 90, 170, 250, 330, 415, 495]
-  const bucketTotals = Array.from({ length: trendSlots }, () => ({} as Record<string, number>))
-  activeOrders.forEach((order, idx) => {
-    const slot = idx % trendSlots
-    for (const item of order.items) {
-      const cat = categoryMap.get(item.productId) || "Outerwear"
-      bucketTotals[slot][cat] = (bucketTotals[slot][cat] || 0) + item.qty * item.unitPrice
-    }
-  })
-  const maxSlotRev = Math.max(
-    ...bucketTotals.flatMap((b) => Object.values(b)),
-    1,
+  const buckets = dailyCategoryTrend(
+    recentOrders,
+    products,
+    period.through,
+    period.days,
   )
+  const chartTotals: Record<string, number> = Object.fromEntries(
+    categoryStats.map((category) => [category.name, 0]),
+  )
+  for (const bucket of buckets)
+    for (const [name, value] of Object.entries(bucket.values))
+      chartTotals[name] = (chartTotals[name] || 0) + value
+  const chartCategories = Object.entries(chartTotals)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([name], index) => ({
+      name,
+      color:
+        categoryStats.find((category) => category.name === name)?.color ||
+        categoryColors[name] ||
+        ["#7c3f65", "#007c91", "#a84632", "#526334"][index],
+    }))
   const donutRadius = 26
   const donutCircumference = 2 * Math.PI * donutRadius
   let donutOffset = 0
@@ -486,7 +769,7 @@ function Dashboard({
     return seg
   })
 
-  const filteredOrders = orders.filter((o) =>
+  const filteredOrders = operationalOrders.filter((o) =>
     `${o.id} ${o.customerName} ${o.status} ${o.items.map((i) => i.name).join(" ")}`
       .toLowerCase()
       .includes(search.toLowerCase()),
@@ -494,22 +777,29 @@ function Dashboard({
 
   return (
     <div className="space-y-4">
+      <p className="text-[11px] text-[#666]">
+        Operational records only. Sample transactions are excluded. Order values
+        include pending orders and do not confirm payment settlement.
+      </p>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi
-          label="TOTAL REVENUE"
-          value={formatMoney(totalRevenue, settings.currencySymbol).replace(".00", "")}
-          tag="+14.2%"
+          label="NON-VOID ORDER VALUE"
+          value={formatMoney(totalRevenue, settings.currencySymbol).replace(
+            ".00",
+            "",
+          )}
+          tag="Payment unverified"
           chart="a9ad3.svg"
         />
         <Kpi
-          label="TOTAL UNITS SOLD"
+          label="ORDERED UNITS"
           value={totalUnits.toLocaleString()}
-          tag="+8.6%"
+          tag="Excludes voids"
           chart="c8424.svg"
         />
         <Kpi
           label="LIVE ORDERS"
-          value={String(orders.length)}
+          value={String(operationalOrders.length)}
           tag="Synced"
           chart="9b11b.svg"
         />
@@ -531,80 +821,80 @@ function Dashboard({
       <div className="grid gap-3 xl:grid-cols-[1.65fr_1fr]">
         <Card className="min-h-[214px] flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between">
-              <b className="text-[13px]">Daily Sales Trend (30 Days)</b>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <b className="text-[13px]">
+                Daily Item Value ({period.label}, UTC)
+              </b>
               <span className="text-[11px] text-[#666]">
-                AVG {formatMoney(avgDailyRevenue, settings.currencySymbol).replace(".00", "")} / DAY
+                AVG{" "}
+                {formatMoney(avgDailyRevenue, settings.currencySymbol).replace(
+                  ".00",
+                  "",
+                )}{" "}
+                / DAY
               </span>
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-4 text-[11px] text-[#333]">
-              {categoryStats.map((cat) => (
-                <span key={cat.name} className="flex items-center gap-1.5">
-                  <span
-                    className="inline-block size-2.5 rounded-full"
-                    style={{ backgroundColor: cat.color }}
-                  />
-                  {cat.name} ({cat.pct}%)
-                </span>
-              ))}
-            </div>
           </div>
-          <svg
-            viewBox="0 0 600 135"
-            className="mt-3 h-[145px] w-full"
-            role="img"
-            aria-label="Daily sales trend"
-          >
-            {[15, 43, 71, 99, 127].map((y) => (
-              <line
-                key={y}
-                x1="8"
-                y1={y}
-                x2="585"
-                y2={y}
-                stroke="#ecece8"
-                strokeWidth="1"
-              />
-            ))}
-            {categoryStats.map((cat) => {
-              const pts = trendX.map((x, idx) => {
-                const slotVal = bucketTotals[idx][cat.name] || 0
-                const ratio = maxSlotRev > 0 ? slotVal / maxSlotRev : 0
-                const baseTrend = (cat.rev / maxCatRev) * (0.35 + (idx / (trendSlots - 1)) * 0.65)
-                const combined = slotVal > 0 ? ratio * 0.5 + baseTrend * 0.5 : baseTrend
-                const y = Math.round(125 - Math.min(combined, 1) * 98)
-                return { x, y }
-              })
-              const lastPt = pts[pts.length - 1]
-              return (
-                <g key={cat.name}>
-                  <polyline
-                    fill="none"
-                    stroke={cat.color}
-                    strokeWidth="2.3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    points={pts.map((p) => `${p.x},${p.y}`).join(" ")}
-                  />
-                  <circle cx={lastPt.x} cy={lastPt.y} r="3.5" fill={cat.color} />
-                  <text
-                    x={lastPt.x + 10}
-                    y={lastPt.y + 3}
-                    fill={cat.color}
-                    fontSize="11"
-                    fontWeight="600"
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <label className="text-[11px] text-[#555]">
+              Year
+              <select
+                aria-label="Chart year"
+                className="input mt-1 min-w-[140px]"
+                value={chartYear}
+                onChange={(event) => {
+                  setChartYear(event.target.value)
+                  setChartMonth("")
+                }}
+              >
+                <option value="">Last 30 days</option>
+                {years.map((year) => (
+                  <option key={year} value={year}>
+                    {year}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-[11px] text-[#555]">
+              Month
+              <select
+                aria-label="Chart month"
+                className="input mt-1 min-w-[140px] disabled:opacity-50"
+                disabled={!chartYear}
+                value={chartMonth}
+                onChange={(event) => setChartMonth(event.target.value)}
+              >
+                <option value="">All months</option>
+                {Array.from({ length: 12 }, (_, index) => (
+                  <option
+                    key={index}
+                    value={String(index + 1).padStart(2, "0")}
                   >
-                    {cat.name}
-                  </text>
-                </g>
-              )
-            })}
-          </svg>
+                    {new Intl.DateTimeFormat("en", {
+                      month: "long",
+                      timeZone: "UTC",
+                    }).format(new Date(Date.UTC(2000, index, 1)))}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {!recentOrders.length && (
+            <p className="mt-2 text-[11px] text-[#777]">
+              No item sales in this period.
+            </p>
+          )}
+          <DailyItemValueChart
+            key={`${chartYear}-${chartMonth}`}
+            days={buckets}
+            categories={chartCategories}
+            currencySymbol={settings.currencySymbol}
+          />
         </Card>
         <div className="grid gap-3">
           <Card>
             <p className="mb-2 text-[10px] text-[#555]">
-              BEST SELLING APPAREL CATEGORIES
+              APPAREL CATEGORY ITEM VALUE
             </p>
             {categoryStats.map((cat) => (
               <Bar
@@ -616,7 +906,12 @@ function Dashboard({
             ))}
           </Card>
           <Card className="flex items-center gap-4">
-            <svg viewBox="0 0 72 72" className="size-[72px] shrink-0" role="img" aria-label="Revenue breakdown">
+            <svg
+              viewBox="0 0 72 72"
+              className="size-[72px] shrink-0"
+              role="img"
+              aria-label="Item value breakdown"
+            >
               <circle
                 cx="36"
                 cy="36"
@@ -641,7 +936,7 @@ function Dashboard({
               ))}
             </svg>
             <div className="text-[9px]">
-              <p className="mb-2 text-[#555]">REVENUE BREAKDOWN</p>
+              <p className="mb-2 text-[#555]">ITEM VALUE BREAKDOWN</p>
               {donutSegments.map((seg) => (
                 <p key={seg.name}>
                   <i
@@ -657,7 +952,9 @@ function Dashboard({
       </div>
       <Card>
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-[13px] font-semibold">Recent Orders (Live Sync)</h2>
+          <h2 className="text-[13px] font-semibold">
+            Recent Operational Orders
+          </h2>
           <button
             type="button"
             onClick={() => setPage("Sales")}
@@ -688,6 +985,7 @@ function Products({
     inventory,
     settings,
     categories,
+    categoriesError,
     addCategory,
     addProduct,
     updateProduct,
@@ -695,6 +993,8 @@ function Products({
     locations,
     getProductTotalStock,
   } = useStore()
+  const [categorySaving, setCategorySaving] = useState(false)
+  const [categoryMessage, setCategoryMessage] = useState("")
   const [category, setCategory] = useState("All")
   const [size, setSize] = useState("All")
   const [selectedId, setSelectedId] = useState<string | null>(
@@ -772,17 +1072,39 @@ function Products({
               <option key={c}>{c}</option>
             ))}
           </select>
+          {categoriesError && (
+            <p role="alert" className="mb-2 text-red-700">
+              {categoriesError}
+            </p>
+          )}
+          {categoryMessage && (
+            <p role="status" className="mb-2">
+              {categoryMessage}
+            </p>
+          )}
           <form
             className="flex gap-1 mb-3"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault()
               const form = e.currentTarget
               const name = String(
                 new FormData(form).get("category") || "",
               ).trim()
-              if (name) {
-                addCategory(name)
+              if (!name || categorySaving) return
+              setCategorySaving(true)
+              setCategoryMessage("")
+              try {
+                await addCategory(name)
                 form.reset()
+                setCategoryMessage("Category saved in Supabase.")
+              } catch (error) {
+                setCategoryMessage(
+                  error instanceof Error
+                    ? error.message
+                    : "Unable to save category.",
+                )
+              } finally {
+                setCategorySaving(false)
               }
             }}
           >
@@ -794,7 +1116,9 @@ function Products({
               required
               maxLength={60}
             />
-            <button className="secondary">Add</button>
+            <button disabled={categorySaving} className="secondary">
+              Add
+            </button>
           </form>
           <div className="flex flex-wrap gap-1">
             {[
@@ -919,8 +1243,8 @@ function Products({
             ]}
             currencySymbol={settings.currencySymbol}
             onClose={() => setAdding(false)}
-            onAdd={(product, stock) => {
-              const id = addProduct(
+            onAdd={async (product, stock) => {
+              const id = await addProduct(
                 product,
                 stock,
                 locations[0]?.name || "Talisay Commercial Center (Unit 201)",
@@ -1047,8 +1371,8 @@ function Products({
                 )}
                 warehouses={locations.map((location) => location.name)}
                 onCancel={() => setEditingId(null)}
-                onSave={(patch, stockChanges) => {
-                  updateProduct(activeProduct.id, patch, stockChanges)
+                onSave={async (patch, stockChanges) => {
+                  await updateProduct(activeProduct.id, patch, stockChanges)
                   setEditingId(null)
                   notify("Product updated.")
                 }}
@@ -1071,14 +1395,22 @@ function Products({
                   <button
                     type="button"
                     className="primary bg-red-700"
-                    onClick={() => {
-                      if (!deleteProduct(activeProduct.id))
-                        return notify(
-                          "Receive outstanding purchase orders for this product before deleting it.",
+                    onClick={async () => {
+                      try {
+                        if (!(await deleteProduct(activeProduct.id)))
+                          return notify(
+                            "Receive outstanding purchase orders for this product before deleting it.",
+                          )
+                        setSelectedId(null)
+                        setDeletingId(null)
+                        notify("Product deleted.")
+                      } catch (error) {
+                        notify(
+                          error instanceof Error
+                            ? error.message
+                            : "Unable to delete product",
                         )
-                      setSelectedId(null)
-                      setDeletingId(null)
-                      notify("Product deleted.")
+                      }
                     }}
                   >
                     Confirm delete
@@ -1153,11 +1485,16 @@ function Products({
 function Inventory({
   search,
   notify,
+  onPurchase,
 }: {
   search: string
   notify: (s: string) => void
+  onPurchase: () => void
 }) {
   const { inventory, restockInventory } = useStore()
+  const pendingStock = useRef(new Map<string, string>())
+  const [restocking, setRestocking] = useState(false)
+  const [stockMessage, setStockMessage] = useState("")
   const [warehouse, setWarehouse] = useState("All Warehouses")
   const [status, setStatus] = useState("All Statuses")
   const [view, setView] = useState<"cards" | "table">("cards")
@@ -1176,8 +1513,30 @@ function Inventory({
     return matchesSearch && matchesWarehouse && matchesStatus
   })
 
+  async function restock(sku: string) {
+    if (restocking) return
+    setRestocking(true)
+    setStockMessage("")
+    try {
+      const requestId = pendingStock.current.get(sku) || crypto.randomUUID()
+      pendingStock.current.set(sku, requestId)
+      await restockInventory(sku, 10, requestId)
+      pendingStock.current.delete(sku)
+      setStockMessage(`Supabase confirmed ${sku} stock adjustment (+10 units).`)
+    } catch (error) {
+      setStockMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to confirm stock adjustment.",
+      )
+    } finally {
+      setRestocking(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
+      {stockMessage && <p role="status">{stockMessage}</p>}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#ed8b00] bg-[#fff3cf] p-3 text-[10px]">
         <div className="flex gap-3">
           <img src={`${ASSETS_BASE}/79a32.svg`} className="size-4" alt="" />
@@ -1185,17 +1544,17 @@ function Inventory({
             <b>Low Stock Alert</b>
             <p className="text-[9px] text-[#555]">
               There are currently {lowItems.length} SKUs trending below reorder
-              levels. Review stock and create a supplier purchase when
-              replenishment is needed.
+              levels. Create a purchase order with a supplier, then receive it
+              when the goods arrive to update shared stock.
             </p>
           </div>
         </div>
         <button
           type="button"
           className="secondary border-[#ed8b00] text-[#d96900]"
-          onClick={() => setStatus("Low Stock")}
+          onClick={onPurchase}
         >
-          Review low stock
+          Create Purchase Order
         </button>
       </div>
       <div className="flex flex-wrap justify-between gap-2">
@@ -1222,99 +1581,79 @@ function Inventory({
         </div>
       </div>
       <div className="flex gap-2" role="group" aria-label="Inventory view">
-        <button
-          className={view === "cards" ? "primary" : "secondary"}
-          aria-pressed={view === "cards"}
-          onClick={() => setView("cards")}
-        >
-          Product cards
-        </button>
-        <button
-          className={view === "table" ? "primary" : "secondary"}
-          aria-pressed={view === "table"}
-          onClick={() => setView("table")}
-        >
-          Variant table
-        </button>
+        <button className={view === "cards" ? "primary" : "secondary"} aria-pressed={view === "cards"} onClick={() => setView("cards")}>Product cards</button>
+        <button className={view === "table" ? "primary" : "secondary"} aria-pressed={view === "table"} onClick={() => setView("table")}>Variant table</button>
       </div>
-      {view === "cards" ? (
-        <InventoryCards rows={rows} notify={notify} />
-      ) : (
-        <Card>
-          <h2 className="mb-3 text-[13px] font-semibold">
-            Inventory Level Directory
-          </h2>
-          <div className="overflow-x-auto">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  {[
-                    "SKU",
-                    "PRODUCT NAME",
-                    "SIZE",
-                    "COLOR",
-                    "WAREHOUSE",
-                    "QTY",
-                    "REORDER",
-                    "STATUS",
-                    "ACTION",
-                  ].map((h) => (
-                    <th key={h}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => {
-                  const st = getStockStatus(r.qty, r.reorderLevel)
-                  return (
-                    <tr key={r.sku}>
-                      <td>
-                        <b>{r.sku}</b>
-                      </td>
-                      <td>
-                        <span className="flex min-w-40 items-center gap-2">
-                          <img
-                            src={getImageUrl(r.image)}
-                            className="size-6 rounded object-cover"
-                            alt=""
-                          />
-                          <b>{r.productName}</b>
-                        </span>
-                      </td>
-                      <td>{r.size}</td>
-                      <td>{r.color}</td>
-                      <td>{r.warehouse}</td>
-                      <td
-                        className={
-                          r.qty <= r.reorderLevel ? "text-red-600" : ""
-                        }
+      {view === "cards" ? <InventoryCards rows={rows} notify={notify} /> : <Card>
+        <h2 className="mb-3 text-[13px] font-semibold">
+          Inventory Level Directory
+        </h2>
+        <div className="overflow-x-auto">
+          <table className="data-table">
+            <thead>
+              <tr>
+                {[
+                  "SKU",
+                  "PRODUCT NAME",
+                  "SIZE",
+                  "COLOR",
+                  "WAREHOUSE",
+                  "QTY",
+                  "REORDER",
+                  "STATUS",
+                  "ACTION",
+                ].map((h) => (
+                  <th key={h}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const st = getStockStatus(r.qty, r.reorderLevel)
+                return (
+                  <tr key={r.sku}>
+                    <td>
+                      <b>{r.sku}</b>
+                    </td>
+                    <td>
+                      <span className="flex min-w-40 items-center gap-2">
+                        <img
+                          src={getImageUrl(r.image)}
+                          className="size-6 rounded object-cover"
+                          alt=""
+                        />
+                        <b>{r.productName}</b>
+                      </span>
+                    </td>
+                    <td>{r.size}</td>
+                    <td>{r.color}</td>
+                    <td>{r.warehouse}</td>
+                    <td
+                      className={r.qty <= r.reorderLevel ? "text-red-600" : ""}
+                    >
+                      <b>{r.qty}</b>
+                    </td>
+                    <td>{r.reorderLevel}</td>
+                    <td>
+                      <Pill value={st} />
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        disabled={restocking}
+                        onClick={() => void restock(r.sku)}
+                        className="rounded border border-[#e2e2df] px-2 py-1 text-[9px] font-semibold text-[#006b47] hover:bg-[#e8f4ec]"
                       >
-                        <b>{r.qty}</b>
-                      </td>
-                      <td>{r.reorderLevel}</td>
-                      <td>
-                        <Pill value={st} />
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            restockInventory(r.sku, 10)
-                            notify(`Restocked ${r.sku} (+10 units).`)
-                          }}
-                          className="rounded border border-[#e2e2df] px-2 py-1 text-[9px] font-semibold text-[#006b47] hover:bg-[#e8f4ec]"
-                        >
-                          +10 Restock
-                        </button>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
+                        +10 Restock
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Card>}
     </div>
   )
 }
@@ -1369,7 +1708,7 @@ function Customers({ search }: { search: string }) {
                 <td>
                   <span className="flex items-center gap-2">
                     <img
-                      src={`${ASSETS_BASE}/${c.avatar}`}
+                      src={getImageUrl(c.avatar)}
                       className="size-7 rounded-full object-cover"
                       alt=""
                     />
@@ -1395,7 +1734,7 @@ function Customers({ search }: { search: string }) {
         <Card>
           <div className="flex gap-3">
             <img
-              src={`${ASSETS_BASE}/${client.avatar}`}
+              src={getImageUrl(client.avatar)}
               className="size-10 rounded-full object-cover"
               alt=""
             />
@@ -1445,7 +1784,9 @@ function Customers({ search }: { search: string }) {
               </div>
             ))
           ) : (
-            <p className="text-[10px] text-[#888]">No recent orders recorded.</p>
+            <p className="text-[10px] text-[#888]">
+              No recent orders recorded.
+            </p>
           )}
         </Card>
       )}
@@ -1460,31 +1801,65 @@ function Sales({
   search: string
   notify: (s: string) => void
 }) {
-  const { products, orders, settings, placeOrder, updateOrderStatus } =
-    useStore()
+  const {
+    products,
+    orders,
+    settings,
+    placeOrder,
+    updateOrderStatus,
+    ordersSaving,
+    ordersLoading,
+  } = useStore()
   const [selectedProdId, setSelectedProdId] = useState(products[0]?.id || "")
   const activeProd =
     products.find((p) => p.id === selectedProdId) || products[0]
-  const [size, setSize] = useState(activeProd?.sizes[0] || "M")
-  const [color, setColor] = useState(activeProd?.colors[0] || "Emerald Green")
+  const [selectedSize, setSize] = useState(activeProd?.sizes[0] || "")
+  const [selectedColor, setColor] = useState(activeProd?.colors[0] || "")
+  // Catalog refreshes can remove a variant or replace the selected product.
+  // Use the same valid values for both the controls and the order payload.
+  const size = activeProd?.sizes.includes(selectedSize)
+    ? selectedSize
+    : activeProd?.sizes[0] || ""
+  const color = activeProd?.colors.includes(selectedColor)
+    ? selectedColor
+    : activeProd?.colors[0] || ""
   const [qty, setQty] = useState(1)
   const [basket, setBasket] = useState<OrderItem[]>([])
+  const [posError, setPosError] = useState("")
   const [pay, setPay] = useState("Debit/Credit")
   const [customerName, setCustomerName] = useState("Walk-In VIP Client")
-  const [selectedOrderId, setSelectedOrderId] = useState(orders[0]?.id || "")
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null)
+  const [orderActionMessage, setOrderActionMessage] = useState<{
+    orderId: string
+    text: string
+    error: boolean
+  } | null>(null)
 
   const filteredOrders = orders.filter((o) =>
     `${o.id} ${o.customerName} ${o.status} ${o.items.map((i) => i.name).join(" ")}`
       .toLowerCase()
       .includes(search.toLowerCase()),
   )
-  const activeOrder: Order | undefined =
-    orders.find((o) => o.id === selectedOrderId) ||
-    filteredOrders[0] ||
-    orders[0]
+  const activeOrder: Order | undefined = orders.find(
+    (order) => order.id === selectedOrderId,
+  )
+
+  async function changeOrderStatus(status: OrderStatus) {
+    if (!activeOrder || ordersSaving) return
+    const orderId = activeOrder.id
+    setOrderActionMessage(null)
+    const saved = await updateOrderStatus(orderId, status)
+    setOrderActionMessage({
+      orderId,
+      error: !saved,
+      text: saved
+        ? `Order ${orderId} marked as ${status}.`
+        : "Supabase could not confirm the update. Refresh orders before retrying.",
+    })
+  }
 
   const addToPosBasket = () => {
-    if (!activeProd) return
+    if (ordersSaving || !activeProd || !size || !color) return
     const item: OrderItem = {
       productId: activeProd.id,
       sku: `${activeProd.skuPrefix}-${size}`,
@@ -1495,6 +1870,7 @@ function Sales({
       unitPrice: activeProd.price,
       image: activeProd.image,
     }
+    setPosError("")
     setBasket((prev) => [...prev, item])
     notify(`${qty}× ${activeProd.name} added to POS basket.`)
   }
@@ -1508,10 +1884,12 @@ function Sales({
   const basketTotal = basketSubtotal + basketTax
 
   const finalizePosOrder = async () => {
+    if (ordersSaving) return
+    setPosError("")
     const itemsToPlace =
       basket.length > 0
         ? basket
-        : activeProd
+        : activeProd && size && color
           ? [
               {
                 productId: activeProd.id,
@@ -1526,6 +1904,20 @@ function Sales({
             ]
           : []
     if (itemsToPlace.length === 0) return
+    if (
+      itemsToPlace.some((item) => {
+        const product = products.find((p) => p.id === item.productId)
+        return (
+          !product?.sizes.includes(item.size) ||
+          !product.colors.includes(item.color)
+        )
+      })
+    ) {
+      setPosError(
+        "The catalog changed. Clear the basket and select the available products and variants again.",
+      )
+      return
+    }
     const created = await placeOrder({
       customerName: customerName.trim() || "Walk-In Client",
       customerEmail: "pos-walkin@krahilaline.com",
@@ -1535,7 +1927,10 @@ function Sales({
       paymentMethod: pay,
       channel: "POS",
     })
-    if (!created) return notify("Order was not confirmed. Check the Supabase error and refresh before retrying.")
+    if (!created)
+      return notify(
+        "Order was not confirmed. Check the Supabase error and refresh before retrying.",
+      )
     setBasket([])
     setSelectedOrderId(created.id)
     notify(`POS Order ${created.id} placed using ${pay}.`)
@@ -1549,176 +1944,215 @@ function Sales({
   ]
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[326px_1fr]">
-      <Card>
+    <div className="grid min-w-0 gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[326px_minmax(0,1fr)] xl:items-start">
+      <Card className="xl:min-h-0 xl:max-h-full xl:overflow-y-auto xl:overscroll-contain">
         <h2 className="mb-4 text-sm font-semibold">New Customer Order (POS)</h2>
-        <Field label="CUSTOMER NAME">
-          <input
-            className="input"
-            value={customerName}
-            onChange={(e) => setCustomerName(e.target.value)}
-          />
-        </Field>
-        <Field label="SEARCH CATALOG">
-          <select
-            className="input"
-            value={activeProd?.id}
-            onChange={(e) => {
-              const p = products.find((x) => x.id === e.target.value)
-              setSelectedProdId(e.target.value)
-              if (p) {
-                setSize(p.sizes[0] || "M")
-                setColor(p.colors[0] || "Black")
-              }
-            }}
-          >
-            {products.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({formatMoney(p.price, settings.currencySymbol)})
-              </option>
-            ))}
-          </select>
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="SIZE">
-            <select
-              className="input"
-              value={size}
-              onChange={(e) => setSize(e.target.value)}
-            >
-              {(activeProd?.sizes || ["S", "M", "L"]).map((s) => (
-                <option key={s}>{s}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="COLOR">
-            <select
-              className="input"
-              value={color}
-              onChange={(e) => setColor(e.target.value)}
-            >
-              {(activeProd?.colors || ["Emerald Green"]).map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          </Field>
-        </div>
-        <div className="mb-4 flex items-center justify-between text-[10px]">
-          <span>QUANTITY</span>
-          <div className="flex items-center gap-3 rounded-md border border-[#e2e2df] px-2 py-1">
-            <button type="button" onClick={() => setQty(Math.max(1, qty - 1))}>
-              −
-            </button>
-            <b>{qty}</b>
-            <button type="button" onClick={() => setQty(qty + 1)}>
-              ＋
-            </button>
-          </div>
-        </div>
-        <button
-          type="button"
-          className="secondary w-full font-semibold"
-          onClick={addToPosBasket}
-        >
-          Add Item to Basket
-        </button>
-        <hr className="my-4 border-[#e2e2df]" />
-        <div className="mb-2 flex items-center justify-between">
-          <h3 className="text-xs font-semibold">
-            Order Basket ({basket.length})
-          </h3>
-          {basket.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setBasket([])}
-              className="text-[9px] text-red-600"
-            >
-              Clear
-            </button>
-          )}
-        </div>
-        {basket.length > 0 ? (
-          <div className="space-y-2">
-            {basket.map((it, idx) => (
-              <div key={`${it.sku}-${idx}`} className="flex items-center gap-2">
-                <img
-                  src={getImageUrl(it.image)}
-                  className="size-8 rounded object-cover"
-                  alt=""
-                />
-                <div className="flex-1 text-[9px]">
-                  <b>{it.name}</b>
-                  <p className="text-[#888]">
-                    Size {it.size} · {it.color} · Qty {it.qty}
-                  </p>
-                </div>
-                <b className="text-[10px]">
-                  {formatMoney(it.unitPrice * it.qty, settings.currencySymbol)}
-                </b>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-[10px] text-[#888]">
-            Basket empty — finalizing will ring up {qty}× {activeProd?.name}.
+        {posError && (
+          <p role="alert" className="mb-4 text-xs text-red-700">
+            {posError}
           </p>
         )}
-        <div className="mt-3 space-y-1 text-[10px]">
-          <Pair
-            a="Subtotal"
-            b={formatMoney(
-              basket.length > 0 ? basketSubtotal : (activeProd?.price || 0) * qty,
-              settings.currencySymbol,
-            )}
-          />
-          <Pair
-            a={`Tax (${settings.taxRate}%)`}
-            b={formatMoney(
-              basket.length > 0
-                ? basketTax
-                : ((activeProd?.price || 0) * qty * settings.taxRate) / 100,
-              settings.currencySymbol,
-            )}
-          />
-          <Pair
-            a="Total Bill Price"
-            b={formatMoney(
-              basket.length > 0
-                ? basketTotal
-                : (activeProd?.price || 0) * qty * (1 + settings.taxRate / 100),
-              settings.currencySymbol,
-            )}
-            strong
-          />
-        </div>
-        <p className="label mt-4">PAYMENT TYPE</p>
-        <div className="grid grid-cols-3 gap-1">
-          {["Debit/Credit", "Cash Store", "Bank Link"].map((p) => (
-            <button
-              type="button"
-              onClick={() => setPay(p)}
-              className={`secondary px-1 ${
-                pay === p ? "border-[#006b47] bg-[#e7f4ed]" : ""
-              }`}
-              key={p}
-            >
-              {p}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          className="primary mt-3 w-full"
-          onClick={finalizePosOrder}
+        <fieldset
+          disabled={ordersSaving}
+          aria-busy={ordersSaving}
+          className="min-w-0"
         >
-          Finalize Transaction & Place Order
-        </button>
+          <Field label="CUSTOMER NAME">
+            <input
+              className="input"
+              value={customerName}
+              onChange={(e) => setCustomerName(e.target.value)}
+            />
+          </Field>
+          <Field label="SEARCH CATALOG">
+            <select
+              className="input"
+              value={activeProd?.id}
+              onChange={(e) => {
+                const p = products.find((x) => x.id === e.target.value)
+                setSelectedProdId(e.target.value)
+                if (p) {
+                  setSize(p.sizes[0] || "M")
+                  setColor(p.colors[0] || "Black")
+                }
+              }}
+            >
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({formatMoney(p.price, settings.currencySymbol)})
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="SIZE">
+              <select
+                className="input"
+                value={size}
+                onChange={(e) => setSize(e.target.value)}
+              >
+                {(activeProd?.sizes || []).map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="COLOR">
+              <select
+                className="input"
+                value={color}
+                onChange={(e) => setColor(e.target.value)}
+              >
+                {(activeProd?.colors || []).map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div className="mb-4 flex items-center justify-between text-[10px]">
+            <span>QUANTITY</span>
+            <div className="flex items-center gap-3 rounded-md border border-[#e2e2df] px-2 py-1">
+              <button
+                type="button"
+                onClick={() => setQty(Math.max(1, qty - 1))}
+              >
+                −
+              </button>
+              <b>{qty}</b>
+              <button type="button" onClick={() => setQty(qty + 1)}>
+                ＋
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="secondary w-full font-semibold"
+            disabled={!activeProd || !size || !color}
+            onClick={addToPosBasket}
+          >
+            Add Item to Basket
+          </button>
+          <hr className="my-4 border-[#e2e2df]" />
+          <div className="mb-2 flex items-center justify-between">
+            <h3 className="text-xs font-semibold">
+              Order Basket ({basket.length})
+            </h3>
+            {basket.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBasket([])
+                  setPosError("")
+                }}
+                className="text-[9px] text-red-600"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          {basket.length > 0 ? (
+            <div className="space-y-2">
+              {basket.map((it, idx) => (
+                <div
+                  key={`${it.sku}-${idx}`}
+                  className="flex items-center gap-2"
+                >
+                  <img
+                    src={getImageUrl(it.image)}
+                    className="size-8 rounded object-cover"
+                    alt=""
+                  />
+                  <div className="flex-1 text-[9px]">
+                    <b>{it.name}</b>
+                    <p className="text-[#888]">
+                      Size {it.size} · {it.color} · Qty {it.qty}
+                    </p>
+                  </div>
+                  <b className="text-[10px]">
+                    {formatMoney(
+                      it.unitPrice * it.qty,
+                      settings.currencySymbol,
+                    )}
+                  </b>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[10px] text-[#888]">
+              Basket empty — finalizing will ring up {qty}× {activeProd?.name}.
+            </p>
+          )}
+          <div className="mt-3 space-y-1 text-[10px]">
+            <Pair
+              a="Subtotal"
+              b={formatMoney(
+                basket.length > 0
+                  ? basketSubtotal
+                  : (activeProd?.price || 0) * qty,
+                settings.currencySymbol,
+              )}
+            />
+            <Pair
+              a={`Tax (${settings.taxRate}%)`}
+              b={formatMoney(
+                basket.length > 0
+                  ? basketTax
+                  : ((activeProd?.price || 0) * qty * settings.taxRate) / 100,
+                settings.currencySymbol,
+              )}
+            />
+            <Pair
+              a="Total Bill Price"
+              b={formatMoney(
+                basket.length > 0
+                  ? basketTotal
+                  : (activeProd?.price || 0) *
+                      qty *
+                      (1 + settings.taxRate / 100),
+                settings.currencySymbol,
+              )}
+              strong
+            />
+          </div>
+          <p className="label mt-4">PAYMENT TYPE</p>
+          <div className="grid grid-cols-3 gap-1">
+            {["Debit/Credit", "Cash Store", "Bank Link"].map((p) => (
+              <button
+                type="button"
+                onClick={() => setPay(p)}
+                className={`secondary px-1 ${
+                  pay === p ? "border-[#006b47] bg-[#e7f4ed]" : ""
+                }`}
+                key={p}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="primary mt-3 w-full"
+            disabled={!basket.length && (!activeProd || !size || !color)}
+            onClick={finalizePosOrder}
+          >
+            {ordersSaving
+              ? "Placing order…"
+              : "Finalize Transaction & Place Order"}
+          </button>
+        </fieldset>
       </Card>
 
-      <div className="space-y-4">
-        <Card>
-          <h2 className="mb-3 text-sm font-semibold">Order Registry</h2>
+      <div className="min-w-0 xl:flex xl:h-full xl:min-h-0 xl:flex-col">
+        <Card className="flex min-h-0 flex-col xl:h-full">
+          <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold">Order Registry</h2>
+            {(ordersLoading || ordersSaving) && (
+              <span aria-hidden="true" className="text-[10px] text-[#777]">
+                Syncing…
+              </span>
+            )}
+          </div>
           <OrderTable
+            scrollable
             orders={filteredOrders}
             currencySymbol={settings.currencySymbol}
             selectedOrderId={activeOrder?.id}
@@ -1726,28 +2160,37 @@ function Sales({
           />
         </Card>
         {activeOrder && (
-          <Card>
+          <DetailDrawer
+            title={`Order details · ${activeOrder.id}`}
+            description={`Placed ${activeOrder.createdAt} · ${activeOrder.channel} · ${activeOrder.paymentMethod}`}
+            onClose={() => {
+              setSelectedOrderId(null)
+              setOrderActionMessage(null)
+            }}
+          >
+            {orderActionMessage?.orderId === activeOrder.id && (
+              <p
+                role={orderActionMessage.error ? "alert" : "status"}
+                className={`mb-3 ${
+                  orderActionMessage.error ? "text-red-700" : "text-[#006b47]"
+                }`}
+              >
+                {orderActionMessage.text}
+              </p>
+            )}
+            {ordersSaving && (
+              <p role="status" className="mb-3 text-[#006b47]">
+                Saving order…
+              </p>
+            )}
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h2 className="font-semibold">
-                  Order Detail Panel: {activeOrder.id}
-                </h2>
-                <p className="text-[9px] text-[#888]">
-                  Placed {activeOrder.createdAt} · {activeOrder.channel} ·{" "}
-                  {activeOrder.paymentMethod}
-                </p>
-              </div>
               <div className="flex flex-wrap gap-1">
                 {statuses.map((st) => (
                   <button
                     type="button"
                     key={st}
-                    onClick={async () => {
-                      if (!await updateOrderStatus(activeOrder.id, st)) return notify("Order update failed. Check the Supabase error.")
-                      notify(
-                        `Order ${activeOrder.id} marked as ${st} (synced to Customer Portal).`,
-                      )
-                    }}
+                    disabled={ordersSaving}
+                    onClick={() => void changeOrderStatus(st)}
                     className={`rounded-md border px-2 py-1 text-[9px] font-medium ${
                       activeOrder.status === st
                         ? "border-[#006b47] bg-[#006b47] text-white"
@@ -1795,291 +2238,43 @@ function Sales({
               <button
                 type="button"
                 className="secondary text-red-600"
-                onClick={async () => {
-                  if (!await updateOrderStatus(activeOrder.id, "Voided")) return notify("Order update failed. Check the Supabase error.")
-                  notify(`Order ${activeOrder.id} voided.`)
-                }}
+                disabled={ordersSaving}
+                onClick={() => void changeOrderStatus("Voided")}
               >
                 Void Order
               </button>
               <button
                 type="button"
                 className="primary"
-                onClick={() =>
-                  notify(`Invoice and shipping labels generated for ${activeOrder.id}.`)
-                }
+                disabled={ordersSaving}
+                onClick={() => downloadOrderDocuments(activeOrder, settings)}
               >
                 Generate Invoice & Labels
               </button>
             </div>
-          </Card>
+          </DetailDrawer>
         )}
       </div>
     </div>
   )
 }
 
-function Reports({ notify }: { notify: (s: string) => void }) {
-  const { orders, products, settings } = useStore()
-  const [category, setCategory] = useState("Sales & Rev Reports")
-  const [activeRange, setActiveRange] = useState("")
-
-  const filteredOrders = orders.filter((o) => {
-    if (!activeRange) return true
-    const parsed = new Date(o.createdAt)
-    if (Number.isNaN(parsed.getTime())) return true
-    const iso = parsed.toISOString().slice(0, 10)
-    return iso >= activeRange
-  })
-
-  const activeOrders = filteredOrders.filter((o) => o.status !== "Voided")
-  const categoryMap = new Map(products.map((p) => [p.id, p.category]))
-
-  const sizeCounts: Record<string, number> = {
-    M: 0,
-    S: 0,
-    L: 0,
-    XL: 0,
-  }
-  let totalSizeQty = 0
-  for (const order of activeOrders) {
-    for (const item of order.items) {
-      const sz = item.size.toUpperCase()
-      const key = sz.includes("XL")
-        ? "XL"
-        : sz.includes("M")
-          ? "M"
-          : sz.includes("S") && !sz.includes("XS")
-            ? "S"
-            : sz.includes("L")
-              ? "L"
-              : "M"
-      sizeCounts[key] = (sizeCounts[key] || 0) + item.qty
-      totalSizeQty += item.qty
-    }
-  }
-  const sizeLabels: Record<string, string> = {
-    M: "Medium (M)",
-    S: "Small (S)",
-    L: "Large (L)",
-    XL: "Extra Large (XL)",
-  }
-  const topSizes = ["M", "S", "L", "XL"].map((k) => ({
-    label: sizeLabels[k],
-    pct: totalSizeQty > 0 ? Math.round(((sizeCounts[k] || 0) / totalSizeQty) * 100) : 0,
-  }))
-
-  const voidedCount = filteredOrders.filter((o) => o.status === "Voided").length
-  const returnsRate =
-    filteredOrders.length > 0
-      ? ((voidedCount / filteredOrders.length) * 100).toFixed(1)
-      : "0.0"
-
-  const slots = 8
-  const xCoords = [10, 95, 180, 265, 350, 435, 520, 605]
-  const outerwearBuckets = Array(slots).fill(0)
-  const denimBuckets = Array(slots).fill(0)
-  activeOrders.forEach((order, idx) => {
-    const slot = idx % slots
-    for (const item of order.items) {
-      const cat = categoryMap.get(item.productId) || "Outerwear"
-      const rev = item.qty * item.unitPrice
-      if (cat === "Denim") denimBuckets[slot] += rev
-      else outerwearBuckets[slot] += rev
-    }
-  })
-  const maxTrend = Math.max(...outerwearBuckets, ...denimBuckets, 1)
-  const toPoints = (buckets: number[], floorBias: number) =>
-    xCoords
-      .map((x, i) => {
-        const val = buckets[i] / maxTrend
-        const y = Math.round(145 - Math.min(val * 0.75 + floorBias * (i / (slots - 1)) * 0.25, 1) * 115)
-        return `${x},${y}`
-      })
-      .join(" ")
-
-  const filtersCount = (activeRange ? 1 : 0) + (category !== "Sales & Rev Reports" ? 1 : 0) + 1
-
-  const download = (kind: string) => {
-    const csvRows = [
-      "OrderID,Customer,Channel,Status,Total",
-      ...filteredOrders.map(
-        (o) =>
-          `${o.id},"${o.customerName}",${o.channel},${o.status},${o.total}`,
-      ),
-    ].join("\n")
-    const content =
-      kind === "CSV"
-        ? csvRows
-        : `${settings.brandName} ${kind} Report\nGenerated ${new Date().toLocaleDateString()}\nOrders: ${filteredOrders.length}`
-    const blob = new Blob([content], { type: "text/plain" })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = `krahila-report.${kind === "CSV" ? "csv" : "txt"}`
-    a.click()
-    URL.revokeObjectURL(url)
-    notify(`${kind} report downloaded.`)
-  }
-
-  return (
-    <div className="grid gap-4 lg:grid-cols-[170px_1fr]">
-      <aside>
-        <p className="label">REPORT CATEGORIES</p>
-        {[
-          "Sales & Rev Reports",
-          "Collection Performance",
-          "Seasonal Trends",
-          "Returns & Defect Analysis",
-          "Size Demands Analytics",
-        ].map((c) => (
-          <button
-            type="button"
-            key={c}
-            onClick={() => setCategory(c)}
-            className={`mb-1 w-full rounded-md px-2 py-2 text-left text-[10px] ${
-              category === c ? "border border-[#e2e2df] bg-white font-semibold" : ""
-            }`}
-          >
-            {c}
-          </button>
-        ))}
-        <hr className="my-4 border-[#e2e2df]" />
-        <p className="label">BULK ACTIONS</p>
-        <button
-          type="button"
-          className="secondary mb-2 w-full"
-          onClick={() => download("PDF")}
-        >
-          Download Summary Report
-        </button>
-        <button
-          type="button"
-          className="secondary w-full"
-          onClick={() => download("CSV")}
-        >
-          Export Clean CSV
-        </button>
-      </aside>
-      <section>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-2">
-            <span className="text-[#555]">Active Range:</span>
-            <input
-              type="date"
-              value={activeRange}
-              onChange={(e) => setActiveRange(e.target.value)}
-              className="rounded-md border border-[#e2e2df] bg-white px-2.5 py-1 text-[11px] text-[#111]"
-            />
-            {activeRange && (
-              <button
-                type="button"
-                onClick={() => setActiveRange("")}
-                className="text-[10px] text-[#666] underline"
-              >
-                Clear
-              </button>
-            )}
-          </div>
-          <span className="rounded-md border border-[#e2e2df] bg-white px-3 py-1 text-[10px] text-[#333]">
-            Filters applied: {filtersCount}
-          </span>
-        </div>
-        <Card>
-          <h2 className="font-semibold">
-            Collection Performance Trends (Sales over Time)
-          </h2>
-          <p className="text-[9px] text-[#888]">
-            Monitoring revenue streams across {activeOrders.length} active order{activeOrders.length === 1 ? "" : "s"}
-          </p>
-          <div className="mt-3 flex items-center gap-4 text-[11px] text-[#333]">
-            <span className="flex items-center gap-1.5">
-              <span className="inline-block h-0.5 w-4 bg-[#006b47]" />
-              Outerwear &amp; Core
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="inline-block h-0.5 w-4 bg-[#3c3b6e]" />
-              Denim
-            </span>
-          </div>
-          <svg
-            viewBox="0 0 620 160"
-            className="mt-3 h-[170px] w-full"
-            role="img"
-            aria-label="Sales over time"
-          >
-            {[20, 52, 84, 116, 148].map((y) => (
-              <line
-                key={y}
-                x1="10"
-                y1={y}
-                x2="605"
-                y2={y}
-                stroke="#ecece8"
-                strokeWidth="1"
-              />
-            ))}
-            <polyline
-              fill="none"
-              stroke="#006b47"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              points={toPoints(outerwearBuckets, 0.8)}
-            />
-            <polyline
-              fill="none"
-              stroke="#3c3b6e"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              points={toPoints(denimBuckets, 0.5)}
-            />
-          </svg>
-        </Card>
-        <div className="mt-4 grid gap-4 md:grid-cols-[1.6fr_1fr]">
-          <Card>
-            <h3 className="label font-semibold text-[#111]">
-              TOP SELLING SIZES
-            </h3>
-            {topSizes.map((x) => (
-              <Bar
-                label={x.label}
-                value={x.pct}
-                color="#006b47"
-                key={x.label}
-              />
-            ))}
-          </Card>
-          <Card>
-            <h3 className="label font-semibold text-[#111]">
-              RETURNS RATE STATUS
-            </h3>
-            <b className="text-2xl text-red-600">{returnsRate}%</b>
-            <p className="mt-1 text-[9px] text-[#777]">
-              {voidedCount === 0
-                ? "No voided or returned orders in range"
-                : `${voidedCount} voided order${voidedCount === 1 ? "" : "s"} out of ${filteredOrders.length}`}
-            </p>
-            <hr className="my-3 border-[#e2e2df]" />
-            <p className="label">MAIN CAUSE</p>
-            <p className="text-[10px]">
-              <i className="mr-2 inline-block size-1.5 rounded-full bg-red-600" />
-              {voidedCount === 0 ? "No return issues recorded" : "Voided / cancelled order items"}
-            </p>
-          </Card>
-        </div>
-      </section>
-    </div>
-  )
-}
-
 function Settings({ notify }: { notify: (s: string) => void }) {
-  const { settings, locations, updateSettings, addLocation, resetDemoData } =
-    useStore()
+  const {
+    settings,
+    locations,
+    updateSettings,
+    addLocation,
+    resetLocalPreferences,
+  } = useStore()
   const [brandName, setBrandName] = useState(settings.brandName)
   const [tagline, setTagline] = useState(settings.tagline)
   const [taxRate, setTaxRate] = useState(String(settings.taxRate))
+  useEffect(() => {
+    setBrandName(settings.brandName)
+    setTagline(settings.tagline)
+    setTaxRate(String(settings.taxRate))
+  }, [settings.brandName, settings.tagline, settings.taxRate])
   const [addingLoc, setAddingLoc] = useState(false)
   const [locName, setLocName] = useState("")
   const [locAddress, setLocAddress] = useState("")
@@ -2118,11 +2313,11 @@ function Settings({ notify }: { notify: (s: string) => void }) {
               type="button"
               className="secondary text-red-600"
               onClick={() => {
-                resetDemoData()
-                notify("Demo data reset to defaults.")
+                resetLocalPreferences()
+                notify("Local preferences reset to defaults.")
               }}
             >
-              Reset Demo Data
+              Reset Local Preferences
             </button>
           </div>
         </Card>
@@ -2226,9 +2421,7 @@ function Settings({ notify }: { notify: (s: string) => void }) {
           <select
             className="input"
             value={settings.currencySymbol}
-            onChange={(e) =>
-              updateSettings({ currencySymbol: e.target.value })
-            }
+            onChange={(e) => updateSettings({ currencySymbol: e.target.value })}
           >
             <option value="₱">PHP (₱) - Philippine Peso</option>
             <option value="$">USD ($) - US Dollar</option>
@@ -2376,7 +2569,7 @@ function Staff({
                   <td>
                     <span className="flex items-center gap-2">
                       <img
-                        src={`${ASSETS_BASE}/${r.avatar}`}
+                        src={getImageUrl(r.avatar)}
                         className="size-7 rounded-full object-cover"
                         alt=""
                       />
@@ -2407,7 +2600,7 @@ function Staff({
         <Card>
           <div className="flex gap-3">
             <img
-              src={`${ASSETS_BASE}/${member.avatar}`}
+              src={getImageUrl(member.avatar)}
               className="size-10 rounded-full object-cover"
               alt=""
             />

@@ -1,6 +1,6 @@
 import { customerOrders, orderView } from '@/lib/customer-orders'
 import { getOrderSession } from '@/lib/app-auth'
-import { products } from '@/lib/catalog'
+import { loadProducts } from '@/lib/catalog-server'
 
 const paymentMethods = ['GCash', 'Credit / debit card', 'Cash on delivery']
 
@@ -47,18 +47,19 @@ export async function POST(request: Request) {
         return reply({ error: `Enter a valid ${field}.` }, 400)
       }
     }
+    const products = await loadProducts()
     if (!paymentMethods.includes(input.payment) || !Array.isArray(input.items) || !input.items.length || input.items.length > products.length) {
       return reply({ error: 'Choose a payment method and at least one product.' }, 400)
     }
 
-    const seen = new Set<number>()
+    const seen = new Set<string>()
     const items = []
     for (const item of input.items) {
-      const product = products.find(product => product.id === item?.productId)
-      if (!product || seen.has(product.id) || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100) {
+      const product = products.find(product => String(product.id) === String(item?.productId))
+      if (!product || seen.has(String(product.id)) || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100) {
         return reply({ error: 'Each product must have a quantity between 1 and 100.' }, 400)
       }
-      seen.add(product.id)
+      seen.add(String(product.id))
       items.push({
         productId: String(product.id), sku: `WEB-${product.id}`, name: product.name,
         size: 'Standard', color: product.colors.split(' · ')[0], qty: item.quantity,
@@ -73,7 +74,7 @@ export async function POST(request: Request) {
       phone: input.phone.trim(),
       shipping_address: [input.street, input.city, input.postalCode].map(value => value.trim()).join(', '),
       items, subtotal, tax: 0, total: subtotal + (subtotal >= 2500 ? 0 : 180),
-      payment_method: input.payment, channel: 'Online', status: 'Pending',
+      payment_method: `Demo · ${input.payment}`, channel: 'Online', status: 'Pending',
       created_at: new Date().toISOString(),
     }
     // The primary key makes retries safe, including simultaneous requests.
@@ -90,7 +91,7 @@ export async function POST(request: Request) {
             item.unitPrice === row.items[index].unitPrice) &&
           stored.shipping_address === row.shipping_address &&
           stored.phone === row.phone && stored.customer_name === row.customer_name &&
-          stored.payment_method === row.payment_method && Number(stored.total) === row.total) {
+          [row.payment_method, input.payment].includes(stored.payment_method) && Number(stored.total) === row.total) {
         return reply({ order: orderView(stored) })
       }
       return reply({ error: 'This order reference already exists with different details. Check your orders before retrying.' }, 409)

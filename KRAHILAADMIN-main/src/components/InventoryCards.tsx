@@ -1,6 +1,5 @@
 import { FormEvent, useState } from "react"
 import { formatMoney, getImageUrl, getStockStatus, useStore } from "../store"
-import { usePurchaseHistory } from "../lib/usePurchaseHistory"
 import { InventoryItem, Product } from "../types"
 import { Card, Field, Pill } from "./ui"
 import { ProductEditor } from "./ProductEditor"
@@ -17,18 +16,16 @@ export function InventoryCards({
     inventory,
     orders,
     purchases,
-    suppliers,
     settings,
     categories,
     locations,
     updateProduct,
     ordersLoading,
     ordersError,
+    purchasingLoading: historyLoading,
+    purchasingError: historyError,
+    refreshPurchasing,
   } = useStore()
-  const { allPurchases, historyLoading, historyError } = usePurchaseHistory(
-    purchases,
-    suppliers,
-  )
   const [editing, setEditing] = useState<{
     id: string
     mode: "stock" | "product"
@@ -48,8 +45,8 @@ export function InventoryCards({
       </p>
       {historyError && (
         <p role="status" className="text-xs text-amber-800">
-          Supabase receipt costs are unavailable. Costs below use browser-saved
-          receipts where available.
+          Receipt costs could not be verified: {historyError}
+          <button className="secondary ml-2" disabled={historyLoading} onClick={() => void refreshPurchasing()}>Retry purchasing</button>
         </p>
       )}
       {ordersError && (
@@ -66,7 +63,7 @@ export function InventoryCards({
           )
           const status = getStockStatus(qty, minimum)
           const skus = new Set(variants.map((row) => row.sku))
-          const receipts = allPurchases.filter(
+          const receipts = purchases.filter(
             (purchase) => purchase.receivedAt && skus.has(purchase.sku),
           )
           const receivedQty = receipts.reduce(
@@ -167,7 +164,7 @@ export function InventoryCards({
               <div className="mt-5 grid grid-cols-3 gap-3 text-center">
                 <div>
                   <strong className="text-xs">
-                    {cost === null
+                    {historyError ? "Unavailable" : cost === null
                       ? historyLoading
                         ? "Loading…"
                         : "Not recorded"
@@ -208,8 +205,8 @@ export function InventoryCards({
                     currencySymbol={settings.currencySymbol}
                     inventory={inventory.filter((row) => row.productId === id)}
                     warehouses={locations.map((location) => location.name)}
-                    onSave={(patch, stock) => {
-                      updateProduct(id, patch, stock)
+                    onSave={async (patch, stock) => {
+                      await updateProduct(id, patch, stock)
                       setEditing(null)
                       notify(`${product.name} updated.`)
                     }}
@@ -221,8 +218,8 @@ export function InventoryCards({
                     product={product}
                     variants={variants}
                     onCancel={() => setEditing(null)}
-                    onSave={(variant, quantity) => {
-                      updateProduct(
+                    onSave={async (variant, quantity) => {
+                      await updateProduct(
                         id,
                         {
                           name: product.name,
@@ -266,20 +263,30 @@ function StockAdjustment({
 }: {
   product: Product
   variants: InventoryItem[]
-  onSave: (variant: InventoryItem, quantity: number) => void
+  onSave: (variant: InventoryItem, quantity: number) => Promise<void>
   onCancel: () => void
 }) {
-  const [selected, setSelected] = useState(0)
+  const [selectedSku, setSelectedSku] = useState(variants[0].sku)
+  const [saving, setSaving] = useState(false)
   const [quantity, setQuantity] = useState(String(variants[0].qty))
   const [error, setError] = useState("")
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault()
+    if (saving) return
     const value = Number(quantity)
     if (!quantity.trim() || !Number.isSafeInteger(value) || value < 0) {
       setError("Enter a nonnegative whole quantity.")
       return
     }
-    onSave(variants[selected], value)
+    const variant = variants.find(item => item.sku === selectedSku)
+    if (!variant) { setError("This variant is no longer available. Select another variant."); return }
+    setSaving(true)
+    setError("")
+    try {
+      await onSave(variant, value)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Supabase could not confirm this stock adjustment.")
+    } finally { setSaving(false) }
   }
   return (
     <form
@@ -290,16 +297,18 @@ function StockAdjustment({
       <Field label="Variant and warehouse">
         <select
           className="input w-full"
-          value={selected}
+          value={selectedSku}
+          disabled={saving}
           onChange={(event) => {
-            const index = Number(event.target.value)
-            setSelected(index)
-            setQuantity(String(variants[index].qty))
+            const variant = variants.find(item => item.sku === event.target.value)
+            if (!variant) return
+            setSelectedSku(variant.sku)
+            setQuantity(String(variant.qty))
             setError("")
           }}
         >
-          {variants.map((variant, index) => (
-            <option key={`${variant.sku}-${variant.warehouse}`} value={index}>
+          {variants.map((variant) => (
+            <option key={`${variant.sku}-${variant.warehouse}`} value={variant.sku}>
               {variant.size} · {variant.color} · {variant.warehouse} (
               {variant.qty} in stock)
             </option>
@@ -313,13 +322,13 @@ function StockAdjustment({
           min="0"
           step="1"
           required
+          disabled={saving}
           value={quantity}
           onChange={(event) => setQuantity(event.target.value)}
         />
       </Field>
       <p className="mb-3 text-xs text-[#777]">
-        Manual count adjustment saved in this browser. This does not create a
-        supplier purchase.
+        Manual count adjustments are saved to shared inventory after Supabase confirms the change. This does not create a supplier purchase.
       </p>
       {error && (
         <p role="alert" className="mb-3 text-xs text-red-700">
@@ -327,8 +336,8 @@ function StockAdjustment({
         </p>
       )}
       <div className="flex gap-2">
-        <button className="primary">Save stock</button>
-        <button className="secondary" type="button" onClick={onCancel}>
+        <button className="primary" disabled={saving}>{saving ? "Saving…" : "Save stock"}</button>
+        <button className="secondary" type="button" disabled={saving} onClick={onCancel}>
           Cancel
         </button>
       </div>
