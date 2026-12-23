@@ -1,8 +1,11 @@
 # Activate shared purchasing and categories
 
 The app expects the connected Supabase project at `xxdulxtarlppmeinglen.supabase.co`.
-Read-only checks reported `categories`, `suppliers`, and `purchase_orders` unavailable through the public API (HTTP 404 / PGRST205).
-The application update alone cannot create these tables through the public API.
+The purchasing setup was activated and verified through the authorized Supabase connection on December 23, 2026. The database has three existing suppliers and zero purchase orders. Anonymous requests to supplier and purchase tables are denied as intended; use a verified admin session.
+
+Live tests exercised purchase creation, receipt retries, adjustment retries, audit records, and customer/anonymous denial inside a rolled-back transaction. No verification purchases or stock changes were retained. See [verification results](INVENTORY_PURCHASING_VERIFICATION.md).
+
+The following steps document setup for another project or a future reapplication.
 
 1. Review [admin-operations.sql](../supabase/admin-operations.sql) with the project administrator.
 2. In the project's authorized SQL editor or migration administration connection, run that script. It assumes the existing `products` and `inventory` tables and can be rerun. The earlier supplier migration creates existing catalog tables and should not be rerun over this project.

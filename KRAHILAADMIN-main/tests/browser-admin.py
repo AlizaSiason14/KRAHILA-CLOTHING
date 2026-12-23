@@ -34,6 +34,8 @@ class Backend:
         self.suppliers = []
         self.purchases = []
         self.create_ids = []
+        self.fail_catalog = False
+        self.fail_history = False
         self.fail_supplier = False
         self.uncertain_purchase = False
         self.fail_receipt = False
@@ -78,6 +80,11 @@ class Backend:
         if path.startswith('/auth/v1/factors/') and method == 'DELETE':
             self.user['factors'] = []
             return ok({'id': 'factor-1'})
+        if path == '/rest/v1/rpc/save_catalog_product':
+            if self.fail_catalog: return fail('Catalog save rejected')
+            self.products = [value for value in self.products if value['id'] != body['product']['id']]+[body['product']]
+            self.inventory = [value for value in self.inventory if value['product_id'] != body['product']['id']]+body['variants']
+            return ok(None)
         if path == '/rest/v1/products': return ok(self.products)
         if path == '/rest/v1/inventory': return ok(self.inventory)
         if path == '/rest/v1/categories': return ok([{'name': name} for name in self.categories])
@@ -92,7 +99,7 @@ class Backend:
                 self.suppliers = [value for value in self.suppliers if value['id'] != body['id']]+[body]
                 return ok({'id': body['id']})
             return ok(self.suppliers)
-        if path == '/rest/v1/purchase_orders': return ok(self.purchases)
+        if path == '/rest/v1/purchase_orders': return fail('History unavailable') if self.fail_history else ok(self.purchases)
         if path == '/rest/v1/rpc/save_catalog_category':
             name = body['category_name'].strip()
             if name not in self.categories: self.categories.append(name)
@@ -249,6 +256,7 @@ with sync_playwright() as playwright:
     expect(page.get_by_role('heading', name='Supplier Dashboard', exact=True)).to_be_visible()
     assert backend.inventory[0]['qty'] == 12
     nav(page, 'Inventory')
+    nav(page, 'Variant table')
     backend.fail_stock = True
     nav(page, '+10 Restock')
     expect(page.get_by_role('status').filter(has_text='Stock adjustment rejected')).to_be_visible()
@@ -265,6 +273,52 @@ with sync_playwright() as playwright:
     expect(page.get_by_role('status').filter(has_text='confirmed SKU1')).to_be_visible()
     assert backend.inventory[0]['qty'] == 32
     assert backend.adjustment_ids[-1] == backend.adjustment_ids[-2]
+    # Inventory cards use shared receipts and sales and preserve edits on failed saves.
+    nav(page, 'Product cards')
+    card = page.locator('.card').filter(has=page.get_by_role('heading', name='Test shirt', exact=True))
+    expect(card.get_by_text('₱12.50', exact=True)).to_be_visible()
+    expect(card.get_by_text('3', exact=True)).to_be_visible()  # excludes samples and voids
+    nav(page, 'Adjust stock for Test shirt')
+    adjustment = page.get_by_role('form', name='Adjust stock for Test shirt', exact=True)
+    adjustment.get_by_label('New stock quantity', exact=True).fill('41')
+    backend.fail_catalog = True
+    nav(page, 'Save stock')
+    expect(adjustment.get_by_role('alert')).to_contain_text('Catalog save rejected')
+    expect(adjustment.get_by_label('New stock quantity', exact=True)).to_have_value('41')
+    assert backend.inventory[0]['qty'] == 32
+    backend.fail_catalog = False
+    nav(page, 'Save stock')
+    expect(adjustment).to_have_count(0)
+    assert backend.inventory[0]['qty'] == 41 and len(backend.purchases) == 1
+    nav(page, 'Edit Test shirt')
+    editor = page.get_by_role('form', name='Edit product', exact=True)
+    editor.get_by_label('Product price (₱)', exact=True).fill('110')
+    backend.fail_catalog = True
+    nav(page, 'Save product')
+    expect(editor.get_by_role('alert')).to_contain_text('Catalog save rejected')
+    backend.fail_catalog = False
+    nav(page, 'Save product')
+    expect(editor).to_have_count(0)
+    expect(card.get_by_text('₱110.00', exact=True)).to_be_visible()
+    page.set_viewport_size({'width': 390, 'height': 844})
+    expect(card).to_be_visible()
+    assert card.bounding_box()['width'] <= 390
+    page.set_viewport_size({'width': 1440, 'height': 1000})
+    nav(page, 'Suppliers')
+    page.get_by_placeholder('Search catalog, orders, SKUs...').fill('SKU1')
+    expect(page.locator('tr').filter(has_text='PO '+backend.purchases[0]['id'])).to_be_visible()
+    page.get_by_placeholder('Search catalog, orders, SKUs...').fill('no-such-sku')
+    expect(page.get_by_text('No purchases match your search.', exact=True)).to_be_visible()
+    page.get_by_placeholder('Search catalog, orders, SKUs...').fill('')
+    backend.fail_history = True
+    nav(page, 'Refresh purchasing')
+    expect(page.get_by_role('alert')).to_contain_text('History unavailable')
+    nav(page, 'Inventory')
+    expect(card.get_by_text('Unavailable', exact=True)).to_be_visible()
+    backend.fail_history = False
+    nav(page, 'Retry purchasing')
+    expect(card.get_by_text('₱12.50', exact=True)).to_be_visible()
+    print('PASS inventory receipt costs, real sales counts, shared edit confirmation/errors, mobile cards, history search and retry', flush=True)
     # Authenticator enrollment is only enabled after provider verification.
     nav(page, 'Settings')
     nav(page, 'Set up authenticator')

@@ -1,3 +1,4 @@
+import { InventoryCards } from "./InventoryCards"
 import { DailyItemValueChart } from "./DailyItemValueChart"
 import { verifiedAdminAccess } from "../lib/admin-access"
 import {
@@ -1496,6 +1497,7 @@ function Inventory({
   const [stockMessage, setStockMessage] = useState("")
   const [warehouse, setWarehouse] = useState("All Warehouses")
   const [status, setStatus] = useState("All Statuses")
+  const [view, setView] = useState<"cards" | "table">("cards")
 
   const lowItems = inventory.filter((r) => r.qty <= r.reorderLevel)
 
@@ -1578,7 +1580,11 @@ function Inventory({
           </select>
         </div>
       </div>
-      <Card>
+      <div className="flex gap-2" role="group" aria-label="Inventory view">
+        <button className={view === "cards" ? "primary" : "secondary"} aria-pressed={view === "cards"} onClick={() => setView("cards")}>Product cards</button>
+        <button className={view === "table" ? "primary" : "secondary"} aria-pressed={view === "table"} onClick={() => setView("table")}>Variant table</button>
+      </div>
+      {view === "cards" ? <InventoryCards rows={rows} notify={notify} /> : <Card>
         <h2 className="mb-3 text-[13px] font-semibold">
           Inventory Level Directory
         </h2>
@@ -1647,7 +1653,7 @@ function Inventory({
             </tbody>
           </table>
         </div>
-      </Card>
+      </Card>}
     </div>
   )
 }

@@ -41,27 +41,31 @@ grant select on public.categories to anon, authenticated;
 grant select, insert, update on public.suppliers to authenticated;
 grant select on public.purchase_orders, public.inventory_adjustments to authenticated;
 -- Purchase terms, receipt timestamps, and adjustment records are written only by RPCs.
+-- Shared inventory remains readable by the storefront; stock writes require checked RPCs.
+revoke insert, update, delete, truncate, references, trigger on public.inventory from public, anon, authenticated;
+grant select on public.inventory to anon, authenticated;
 
+drop policy if exists categories_read on public.categories;
 drop policy if exists operations_categories_read on public.categories;
 create policy operations_categories_read on public.categories for select to anon, authenticated using (true);
 drop policy if exists operations_suppliers_admin on public.suppliers;
 create policy operations_suppliers_admin on public.suppliers to authenticated
-  using (auth.uid() is not null and coalesce(auth.jwt()->'app_metadata'->>'role','') = 'admin')
-  with check (auth.uid() is not null and coalesce(auth.jwt()->'app_metadata'->>'role','') = 'admin');
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt())->'app_metadata'->>'role','') = 'admin')
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt())->'app_metadata'->>'role','') = 'admin');
 drop policy if exists operations_suppliers_required on public.suppliers;
 create policy operations_suppliers_required on public.suppliers as restrictive to authenticated
-  using (auth.uid() is not null and coalesce(auth.jwt()->'app_metadata'->>'role','') = 'admin')
-  with check (auth.uid() is not null and coalesce(auth.jwt()->'app_metadata'->>'role','') = 'admin');
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt())->'app_metadata'->>'role','') = 'admin')
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt())->'app_metadata'->>'role','') = 'admin');
 drop policy if exists operations_purchases_read on public.purchase_orders;
 create policy operations_purchases_read on public.purchase_orders for select to authenticated
-  using (auth.uid() is not null and coalesce(auth.jwt()->'app_metadata'->>'role','') = 'admin');
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt())->'app_metadata'->>'role','') = 'admin');
 drop policy if exists operations_purchases_required on public.purchase_orders;
 create policy operations_purchases_required on public.purchase_orders as restrictive to authenticated
-  using (auth.uid() is not null and coalesce(auth.jwt()->'app_metadata'->>'role','') = 'admin')
-  with check (auth.uid() is not null and coalesce(auth.jwt()->'app_metadata'->>'role','') = 'admin');
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt())->'app_metadata'->>'role','') = 'admin')
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt())->'app_metadata'->>'role','') = 'admin');
 drop policy if exists operations_adjustments_read on public.inventory_adjustments;
 create policy operations_adjustments_read on public.inventory_adjustments for select to authenticated
-  using (auth.uid() is not null and coalesce(auth.jwt()->'app_metadata'->>'role','') = 'admin');
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt())->'app_metadata'->>'role','') = 'admin');
 
 create or replace function public.save_catalog_category(category_name text)
 returns text language plpgsql security definer set search_path = '' as $$

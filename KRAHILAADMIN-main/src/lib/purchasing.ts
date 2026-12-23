@@ -26,12 +26,14 @@ function purchaseFromRow(row: Record<string, any>): PurchaseOrder {
 
 async function allRows(table: string, order: string) {
   const rows: Record<string, any>[] = []
+  const signal = AbortSignal.timeout(15000)
   for (let offset = 0; ; offset += 500) {
     const result = await supabase
       .from(table)
       .select("*")
       .order(order)
       .range(offset, offset + 499)
+      .abortSignal(signal)
     if (result.error)
       throw new Error(
         `Unable to load Supabase ${table}. ${result.error.message}`,

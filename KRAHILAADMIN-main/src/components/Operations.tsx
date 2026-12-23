@@ -231,6 +231,7 @@ export function Suppliers({ search }: { search: string }) {
     purchasingLoading,
     purchasingSaving,
     purchasingError,
+    settings,
   } = useStore()
   const [editing, setEditing] = useState<Supplier | null>(null)
   const [message, setMessage] = useState("")
@@ -243,6 +244,11 @@ export function Suppliers({ search }: { search: string }) {
       .toLowerCase()
       .includes(search.toLowerCase()),
   )
+  const historyRows = purchases.filter(purchase => {
+    const variant = inventory.find(item => item.sku === purchase.sku)
+    const supplier = suppliers.find(item => item.id === purchase.supplierId)
+    return `${purchase.id} ${purchase.sku} ${supplier?.name ?? ""} ${variant?.productName ?? ""}`.toLowerCase().includes(search.toLowerCase())
+  }).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
   const received = purchases.filter((purchase) => purchase.receivedAt)
   const spend = received.reduce(
     (sum, purchase) => sum + purchase.quantity * purchase.unitCost,
@@ -358,7 +364,7 @@ export function Suppliers({ search }: { search: string }) {
         </Card>
         <Card>
           <p>Received value</p>
-          <strong className="text-xl">{formatMoney(spend)}</strong>
+          <strong className="text-xl">{formatMoney(spend, settings.currencySymbol)}</strong>
         </Card>
       </div>
       <button
@@ -533,7 +539,7 @@ export function Suppliers({ search }: { search: string }) {
               <tr>
                 {[
                   "Supplier",
-                  "SKU",
+                  "SKU / Product",
                   "Quantity",
                   "Value",
                   "Created",
@@ -544,22 +550,26 @@ export function Suppliers({ search }: { search: string }) {
               </tr>
             </thead>
             <tbody>
-              {purchases.map((purchase) => (
+              {historyRows.map((purchase) => (
                 <tr key={purchase.id}>
                   <td>
                     {
                       suppliers.find(
                         (supplier) => supplier.id === purchase.supplierId,
-                      )?.name
+                      )?.name || `Supplier ${purchase.supplierId}`
                     }
                   </td>
-                  <td>{purchase.sku}</td>
+                  <td>
+                    <b>{purchase.sku}</b>
+                    <p className="text-xs text-[#666]">{inventory.find(item => item.sku === purchase.sku)?.productName || "No matching inventory variant"}</p>
+                    <p className="text-[10px] text-[#777]">PO {purchase.id}</p>
+                  </td>
                   <td>{purchase.quantity}</td>
-                  <td>{formatMoney(purchase.quantity * purchase.unitCost)}</td>
+                  <td>{formatMoney(purchase.quantity * purchase.unitCost, settings.currencySymbol)}</td>
                   <td>{new Date(purchase.createdAt).toLocaleDateString()}</td>
                   <td>
                     {purchase.receivedAt ? (
-                      "Received"
+                      <>Received<p className="text-xs text-[#666]">{new Date(purchase.receivedAt).toLocaleDateString()}</p></>
                     ) : (
                       <button
                         className="primary"
@@ -580,7 +590,7 @@ export function Suppliers({ search }: { search: string }) {
             </tbody>
           </table>
         </div>
-        {!purchases.length && <p className="py-4">No purchase orders yet.</p>}
+        {!historyRows.length && <p role="status" className="py-4">{purchasingLoading ? "Loading purchase history…" : purchasingError ? "Purchase history could not be verified. Refresh after resolving the connection error." : search ? "No purchases match your search." : "No purchase orders yet."}</p>}
       </Card>
     </div>
   )
