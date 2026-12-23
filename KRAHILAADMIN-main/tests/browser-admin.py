@@ -27,6 +27,7 @@ class Backend:
         self.aal = 'aal1'
         self.inventory = [{'sku': 'SKU1', 'product_id': 'p1', 'product_name': 'Test shirt', 'size': 'XS', 'color': 'Green', 'warehouse': 'Main', 'qty': 5, 'reorder_level': 10, 'image': ''}]
         self.products = [{'id': 'p1', 'sku_prefix': 'T', 'name': 'Test shirt', 'category': 'Tops', 'price': 100, 'sizes': ['XS', 'M'], 'colors': ['Green'], 'created_at': '2026-01-01T00:00:00Z', 'image': ''}]
+        self.fail_orders = False
         self.orders = []
         for identifier, date, size, qty, status in [('ORD-A', '2026-02-01T00:00:00Z', 'XS', 1, 'Delivered'), ('ORD-B', '2026-03-01T00:00:00Z', 'M', 2, 'Pending'), ('SAMPLE-1', '2026-02-02T00:00:00Z', 'S', 9, 'Delivered'), ('ORD-VOID', '2026-02-28T23:59:59Z', 'M', 1, 'Voided')]:
             self.orders.append({'id': identifier, 'created_at': date, 'customer_name': '=SUM(1,1)', 'customer_email': 'buyer@example.invalid', 'shipping_address': 'Sample street', 'phone': '', 'items': [{'productId': 'p1', 'sku': 'SKU1', 'name': 'Test shirt', 'size': size, 'color': 'Green', 'qty': qty, 'unitPrice': 100, 'image': ''}], 'subtotal': qty*100, 'tax': qty*12, 'total': qty*112, 'status': status, 'channel': 'Online', 'payment_method': 'Demo'})
@@ -89,6 +90,7 @@ class Backend:
         if path == '/rest/v1/inventory': return ok(self.inventory)
         if path == '/rest/v1/categories': return ok([{'name': name} for name in self.categories])
         if path == '/rest/v1/orders':
+            if method == 'GET' and self.fail_orders: return fail('Orders unavailable')
             if method == 'POST':
                 self.pending_orders.append((route, body))
                 return
@@ -185,6 +187,27 @@ with sync_playwright() as playwright:
     page.get_by_label('Summary year', exact=True).select_option('')
     expect(page.get_by_label('Summary month', exact=True)).to_be_disabled()
     expect(summary_value).to_contain_text('₱336')
+    sales_card = page.locator('.card').filter(has=page.get_by_text('TOTAL SALES', exact=True))
+    expect(sales_card).to_contain_text('Unavailable')
+    for order in backend.orders:
+        order['payment_status'] = 'paid'
+        order['refunded_subtotal'] = 25 if order['id'] == 'ORD-A' else 0
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(sales_card).to_contain_text('₱75.00')
+    backend.fail_orders = True
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(sales_card).to_contain_text('Unavailable')
+    expect(sales_card).to_contain_text('Sync failed')
+    backend.fail_orders = False
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(sales_card).to_contain_text('₱75.00')
+    page.get_by_label('Summary year', exact=True).select_option('2026')
+    page.get_by_label('Summary month', exact=True).select_option('03')
+    expect(sales_card).to_contain_text('₱0.00')
+    page.get_by_label('Summary month', exact=True).select_option('02')
+    expect(sales_card).to_contain_text('₱75.00')
+    page.get_by_label('Summary year', exact=True).select_option('')
+
 
     nav(page, 'Inventory')
     calculated_card = page.locator('.card').filter(has=page.get_by_role('heading', name='Test shirt', exact=True))

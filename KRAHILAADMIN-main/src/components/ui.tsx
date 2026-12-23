@@ -107,7 +107,7 @@ export function Kpi({
   label: string
   value: string
   tag: string
-  chart: string
+  chart?: string
   danger?: boolean
   bare?: boolean
 }) {
@@ -125,7 +125,9 @@ export function Kpi({
       </div>
       <div className="mt-3 flex items-end justify-between">
         <b className={`text-[22px] ${danger ? "text-red-600" : ""}`}>{value}</b>
-        <img src={`${ASSETS_BASE}/${chart}`} className="h-7 w-20" alt="" />
+        {chart && (
+          <img src={`${ASSETS_BASE}/${chart}`} className="h-7 w-20" alt="" />
+        )}
       </div>
     </>
   )

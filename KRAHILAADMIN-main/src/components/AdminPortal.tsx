@@ -1,3 +1,4 @@
+import { totalSales } from "../lib/total-sales"
 import { InventoryCards } from "./InventoryCards"
 import { DailyItemValueChart } from "./DailyItemValueChart"
 import { verifiedAdminAccess } from "../lib/admin-access"
@@ -665,7 +666,8 @@ function Dashboard({
   search: string
   setPage: (p: AdminPage) => void
 }) {
-  const { orders, inventory, products, settings } = useStore()
+  const { orders, inventory, products, settings, ordersLoading, ordersError } =
+    useStore()
   const operationalOrders = filterReportOrders(orders)
   const [summaryYear, setSummaryYear] = useState("")
   const [summaryMonth, setSummaryMonth] = useState("")
@@ -676,6 +678,7 @@ function Dashboard({
         summaryYear + (summaryMonth ? `-${summaryMonth}` : ""),
       ),
   )
+  const sales = totalSales(summaryOrders)
   const summaryActiveOrders = summaryOrders.filter(
     (order) => order.status !== "Voided",
   )
@@ -838,7 +841,24 @@ function Dashboard({
           inventory.
         </span>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
+        <Kpi
+          label="TOTAL SALES"
+          value={
+            ordersError || sales.amount === null
+              ? "Unavailable"
+              : ordersLoading && !orders.length
+                ? "Loading…"
+                : formatMoney(sales.amount, settings.currencySymbol)
+          }
+          tag={
+            ordersError
+              ? "Sync failed"
+              : sales.amount === null
+                ? "Data missing"
+                : "Paid · net of refunds"
+          }
+        />
         <Kpi
           label="NON-VOID ORDER VALUE"
           value={formatMoney(totalRevenue, settings.currencySymbol).replace(
@@ -875,6 +895,19 @@ function Dashboard({
           />
         </button>
       </div>
+      <p
+        className="text-[10px] text-[#666]"
+        role="status"
+        aria-label="Total Sales calculation"
+      >
+        {ordersError
+          ? "Order data could not be loaded. Total Sales cannot be confirmed."
+          : ordersLoading && !orders.length
+            ? "Loading sales records…"
+            : sales.amount === null
+              ? `${sales.missing} completed order(s) lack confirmed payment or merchandise-refund amounts. Total Sales cannot be confirmed for this period.`
+              : "Total Sales includes completed, paid orders less merchandise refunds. Tax, voids and sample orders are excluded."}
+      </p>
       <div className="grid gap-3 xl:grid-cols-[1.65fr_1fr]">
         <Card className="min-h-[214px] flex flex-col justify-between">
           <div>
