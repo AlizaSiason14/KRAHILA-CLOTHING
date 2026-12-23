@@ -495,6 +495,7 @@ function loadState(): PersistedState {
 interface StoreContextValue extends PersistedState {
   categoriesError: string
   catalogLoading: boolean
+  catalogError: string
   addCategory: (name: string) => Promise<void>
   saveSupplier: (supplier: Supplier) => Promise<void>
   addPurchase: (purchase: PurchaseOrder) => Promise<void>
@@ -1465,6 +1466,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         value={{
           ...state,
           catalogLoading,
+          catalogError,
           categoriesError,
           addCategory,
           refreshPurchasing,

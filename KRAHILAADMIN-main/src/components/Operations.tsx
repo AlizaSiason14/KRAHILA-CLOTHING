@@ -1,3 +1,7 @@
+import {
+  catalogPurchaseDrafts,
+  HISTORY_SUPPLIER_ID,
+} from "../lib/purchase-drafts"
 import { encodeCsv, orderDay } from "../lib/analytics"
 import { FormEvent, useRef, useState } from "react"
 import { formatMoney, useStore } from "../store"
@@ -221,6 +225,12 @@ const emptySupplier: Supplier = {
 
 export function Suppliers({ search }: { search: string }) {
   const {
+    products,
+    orders,
+    catalogLoading,
+    catalogError,
+    ordersLoading,
+    ordersError,
     suppliers,
     purchases,
     inventory,
@@ -233,6 +243,8 @@ export function Suppliers({ search }: { search: string }) {
     purchasingError,
     settings,
   } = useStore()
+  const [generating, setGenerating] = useState(false)
+  const generationLock = useRef(false)
   const [editing, setEditing] = useState<Supplier | null>(null)
   const [message, setMessage] = useState("")
   const pendingPurchase = useRef<{
@@ -269,7 +281,7 @@ export function Suppliers({ search }: { search: string }) {
     (sum, purchase) => sum + purchase.quantity * purchase.unitCost,
     0,
   )
-  const busy = purchasingLoading || purchasingSaving
+  const busy = purchasingLoading || purchasingSaving || generating
 
   async function run(
     operation: () => Promise<void>,
@@ -287,6 +299,72 @@ export function Suppliers({ search }: { search: string }) {
           : "Unable to confirm the change. Refresh before retrying.",
       )
       return false
+    }
+  }
+
+  async function populateHistory() {
+    if (
+      generationLock.current ||
+      busy ||
+      catalogLoading ||
+      catalogError ||
+      ordersLoading ||
+      purchasingError ||
+      ordersError
+    )
+      return
+    generationLock.current = true
+    setGenerating(true)
+    setMessage("")
+    let created = 0
+    try {
+      const drafts = await catalogPurchaseDrafts(
+        products,
+        inventory,
+        orders,
+        purchases,
+      )
+      if (!drafts.length) {
+        setMessage(
+          "Purchase records already exist for the available products, or no valid variants are available.",
+        )
+        return
+      }
+      const original = suppliers.find(
+        (supplier) => supplier.id === HISTORY_SUPPLIER_ID,
+      )
+      const supplier: Supplier = original || {
+        id: HISTORY_SUPPLIER_ID,
+        name: "Catalog purchasing",
+        email: "sales-cost-basis@example.invalid",
+        phone: "",
+        address:
+          "Cost basis: 60% of selling price. Supplier identity is not verified.",
+        active: false,
+      }
+      try {
+        await saveSupplier({ ...supplier, active: true })
+        for (const draft of drafts) {
+          await addPurchase(draft)
+          created++
+        }
+      } finally {
+        await saveSupplier({ ...supplier, active: original?.active ?? false })
+      }
+      setMessage(
+        `${created} purchase records saved in Supabase. Stock unchanged.`,
+      )
+    } catch (error) {
+      setMessage(
+        `${created} records confirmed. ${
+          error instanceof Error
+            ? error.message
+            : "Unable to confirm the remaining records."
+        } Refresh purchasing and retry; confirmed records will not be duplicated.`,
+      )
+    } finally {
+      generationLock.current = false
+      setGenerating(false)
     }
   }
 
@@ -355,7 +433,11 @@ export function Suppliers({ search }: { search: string }) {
         </button>
         {busy && (
           <p role="status">
-            {purchasingSaving ? "Saving to Supabase…" : "Loading purchasing…"}
+            {generating
+              ? "Adding purchase records…"
+              : purchasingSaving
+                ? "Saving to Supabase…"
+                : "Loading purchasing…"}
           </p>
         )}
         <p role="status">{message}</p>
@@ -364,7 +446,12 @@ export function Suppliers({ search }: { search: string }) {
         <Card>
           <p>Active suppliers</p>
           <strong className="text-xl">
-            {suppliers.filter((supplier) => supplier.active).length}
+            {
+              suppliers.filter(
+                (supplier) =>
+                  supplier.active && supplier.id !== HISTORY_SUPPLIER_ID,
+              ).length
+            }
           </strong>
         </Card>
         <Card>
@@ -503,7 +590,10 @@ export function Suppliers({ search }: { search: string }) {
             <select className="input" name="supplier" required>
               <option value="">Choose supplier</option>
               {suppliers
-                .filter((supplier) => supplier.active)
+                .filter(
+                  (supplier) =>
+                    supplier.active && supplier.id !== HISTORY_SUPPLIER_ID,
+                )
                 .map((supplier) => (
                   <option key={supplier.id} value={supplier.id}>
                     {supplier.name}
@@ -549,11 +639,40 @@ export function Suppliers({ search }: { search: string }) {
         </form>
       </Card>
       <Card>
-        <h2 className="font-bold mb-3">Purchase history</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-bold">Purchase history</h2>
+          <button
+            type="button"
+            className="primary"
+            disabled={
+              busy ||
+              catalogLoading ||
+              !!catalogError ||
+              ordersLoading ||
+              !!purchasingError ||
+              !!ordersError ||
+              !inventory.length
+            }
+            onClick={() => void populateHistory()}
+          >
+            {generating ? "Adding purchase records…" : "Add purchase records"}
+          </button>
+        </div>
+        <details className="mb-3 text-xs text-[#666]">
+          <summary className="cursor-pointer">
+            Cost basis for added records
+          </summary>
+          <p>
+            Creates one record per product from delivered sales, or catalog
+            stock needs when no sales exist. Unit cost is 60% of selling price.
+            Supplier identity is unverified; these records do not change stock
+            or record a goods receipt.
+          </p>
+        </details>
         <p className="mb-3 text-xs text-[#666]">
-          Real supplier purchases from Supabase. Received purchases contribute
-          to inventory cost; pending purchases are excluded until stock is
-          received.
+          Supplier purchase records from Supabase. Cost basis is available for
+          reconstructed records; verified receipt costs use actual received
+          purchases only.
         </p>
         <div className="overflow-auto">
           <table className="data-table">
@@ -603,13 +722,14 @@ export function Suppliers({ search }: { search: string }) {
                     {isHistoricalPurchase(purchase) ? (
                       <details>
                         <summary className="cursor-pointer">
-                          Historical record · Cost basis
+                          {purchase.receivedAt
+                            ? "Historical record · Cost basis"
+                            : "Purchase record · Cost basis"}
                         </summary>
                         <p>
-                          60% of quantity-weighted selling price from delivered
-                          sales. Quantities follow sales; dates use the first
-                          day of the month. Supplier identity is unverified. No
-                          stock movement.
+                          60% selling-price cost basis. Quantities follow
+                          delivered sales or catalog stock needs. Supplier
+                          identity is unverified. No stock movement.
                         </p>
                       </details>
                     ) : purchase.receivedAt ? (

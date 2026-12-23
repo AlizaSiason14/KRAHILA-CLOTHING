@@ -9,3 +9,5 @@ The transaction locks inventory against concurrent writes and asserts every SKU 
 Live import remains pending until an authorized administration connection executes the script. Public/publishable keys cannot execute this import. Do not weaken database policies to enable it.
 
 Dashboard summary cards have independent Year and Month filters (UTC), defaulting to all years. Changing the year resets the month. Value and units exclude voids; order count retains all operational statuses. Low-stock warnings always reflect current inventory. Existing chart filters remain independent.
+
+For a migration-free alternative, use **Suppliers → Add purchase records** in the signed-in admin app. This fills one record per product through the existing guarded purchase RPC, with current server creation timestamps and no goods receipt. See [the app action](CATALOG_PURCHASE_RECORDS.md) for its exact source and retry rules.

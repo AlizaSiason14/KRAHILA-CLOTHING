@@ -457,6 +457,26 @@ with sync_playwright() as playwright:
     expect(row.locator('img')).to_have_attribute('src', 'https://images.example.invalid/staff.png')
     row.click()
     expect(page.locator('img[src="https://images.example.invalid/staff.png"]')).to_have_count(2)
+    nav(page, 'Suppliers')
+    stock_before = backend.inventory[0]['qty']
+    purchases_before = len(backend.purchases)
+    backend.uncertain_purchase = True
+    nav(page, 'Add purchase records')
+    expect(page.get_by_role('status').filter(has_text='0 records confirmed.')).to_contain_text('Uncertain purchase response')
+    first_id = backend.create_ids[-1]
+    nav(page, 'Add purchase records')
+    expect(page.get_by_role('status').filter(has_text='1 purchase records saved in Supabase. Stock unchanged.')).to_be_visible()
+    assert backend.create_ids[-1] == first_id
+    assert len(backend.purchases) == purchases_before + 1
+    assert backend.inventory[0]['qty'] == stock_before
+    assert not next(supplier for supplier in backend.suppliers if supplier['id'] == '00000000-0000-4000-8000-000000002027')['active']
+    generated_row = page.locator('tr').filter(has_text='PO '+first_id)
+    expect(generated_row).to_contain_text('Purchase record · Cost basis')
+    expect(generated_row.get_by_role('button', name='Receive stock')).to_have_count(0)
+    nav(page, 'Add purchase records')
+    expect(page.get_by_role('status').filter(has_text='Purchase records already exist')).to_be_visible()
+    assert len(backend.purchases) == purchases_before + 1
+    assert backend.inventory[0]['qty'] == stock_before
     assert not backend.unhandled, backend.unhandled
     assert not errors, errors
     print('PASS refreshed POS variants, pending checkout controls, safe local reset, and uploaded directory photos', flush=True)
