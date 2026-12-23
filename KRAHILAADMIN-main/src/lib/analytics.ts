@@ -84,6 +84,33 @@ export function summarizeOrders(orders: Order[], products: Product[]) {
   return { value, units, collections, sizes, months, statuses }
 }
 
+export function chartPeriod(today: string, year = "", month = "") {
+  let end = new Date(`${today}T00:00:00Z`)
+  let start = new Date(end)
+  let label = "30 Days"
+  if (year) {
+    const number = Number(year)
+    const monthIndex = month ? Number(month) - 1 : 0
+    start = new Date(Date.UTC(number, monthIndex, 1))
+    end = new Date(Date.UTC(number, month ? monthIndex + 1 : 12, 0))
+    label = month
+      ? new Intl.DateTimeFormat("en", {
+          month: "long",
+          year: "numeric",
+          timeZone: "UTC",
+        }).format(start)
+      : year
+  } else {
+    start.setUTCDate(start.getUTCDate() - 29)
+  }
+  return {
+    from: start.toISOString().slice(0, 10),
+    through: end.toISOString().slice(0, 10),
+    days: Math.round((end.getTime() - start.getTime()) / 86400000) + 1,
+    label,
+  }
+}
+
 export function dailyCategoryTrend(
   orders: Order[],
   products: Product[],

@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {
+  chartPeriod,
   dailyCategoryTrend,
   encodeCsv,
   filterReportOrders,
@@ -107,5 +108,46 @@ test("deleted products remain explicitly uncategorized and CSV escapes formulas 
   assert.equal(
     encodeCsv([['a,"b"\nnext', " =1+1", "-cmd", "@sum()", "\tformula", 112]]),
     '"a,""b""\nnext","\' =1+1","\'-cmd","\'@sum()","\'\tformula","112"',
+  )
+})
+
+test("chart periods cover complete UTC years and months, including leap days", () => {
+  assert.deepEqual(chartPeriod("2026-12-23"), {
+    from: "2026-11-24",
+    through: "2026-12-23",
+    days: 30,
+    label: "30 Days",
+  })
+  assert.deepEqual(chartPeriod("2026-12-23", "2024", "02"), {
+    from: "2024-02-01",
+    through: "2024-02-29",
+    days: 29,
+    label: "February 2024",
+  })
+  assert.equal(chartPeriod("2026-12-23", "2025", "02").days, 28)
+  assert.deepEqual(chartPeriod("2026-12-23", "2024"), {
+    from: "2024-01-01",
+    through: "2024-12-31",
+    days: 366,
+    label: "2024",
+  })
+  assert.equal(chartPeriod("2026-12-23", "2025").days, 365)
+  assert.equal(chartPeriod("2026-12-23", "2026", "12").through, "2026-12-31")
+  const range = chartPeriod("2026-12-23", "2024", "02")
+  const orders = filterReportOrders(
+    [
+      order("before", "2024-01-31T23:59:59Z"),
+      order("inside", "2024-02-29T23:59:59Z"),
+      order("after", "2024-03-01T00:00:00Z"),
+    ],
+    range,
+  )
+  assert.deepEqual(
+    orders.map((order) => order.id),
+    ["inside"],
+  )
+  assert.equal(
+    dailyCategoryTrend(orders, products, range.through, range.days).length,
+    29,
   )
 })
