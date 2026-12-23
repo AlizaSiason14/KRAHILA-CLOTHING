@@ -1,4 +1,5 @@
 export type Product = {
+  variants?: { sku: string; size: string; color: string; qty: number }[]
   id: string | number
   name: string
   audience: 'Female' | 'Male' | 'Teenager' | 'Baby'

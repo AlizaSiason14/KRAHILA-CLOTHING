@@ -1,6 +1,5 @@
 import { customerOrders, orderView } from '@/lib/customer-orders'
 import { getOrderSession } from '@/lib/app-auth'
-import { loadProducts } from '@/lib/catalog-server'
 
 const paymentMethods = ['GCash', 'Credit / debit card', 'Cash on delivery']
 
@@ -12,7 +11,7 @@ export async function GET() {
   try {
     const session = await getOrderSession()
     if (!session) return reply({ error: 'Sign in to view your orders.' }, 401)
-    const orders = await customerOrders(session.supabase, session.user.email!)
+    const orders = await customerOrders(session.supabase, session.user.id)
     return reply({ orders })
   } catch {
     return reply({ error: 'The order service is unavailable. Please retry.' }, 503)
@@ -47,56 +46,41 @@ export async function POST(request: Request) {
         return reply({ error: `Enter a valid ${field}.` }, 400)
       }
     }
-    const products = await loadProducts()
-    if (!paymentMethods.includes(input.payment) || !Array.isArray(input.items) || !input.items.length || input.items.length > products.length) {
-      return reply({ error: 'Choose a payment method and at least one product.' }, 400)
+    if (!paymentMethods.includes(input.payment) || !Array.isArray(input.items) || !input.items.length || input.items.length > 100) {
+      return reply({ error: 'Choose a payment method and between 1 and 100 variants.' }, 400)
     }
-
     const seen = new Set<string>()
     const items = []
     for (const item of input.items) {
-      const product = products.find(product => String(product.id) === String(item?.productId))
-      if (!product || seen.has(String(product.id)) || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100) {
-        return reply({ error: 'Each product must have a quantity between 1 and 100.' }, 400)
+      if (!item || !['string', 'number'].includes(typeof item.productId) ||
+          typeof item.size !== 'string' || !item.size || item.size.length > 100 ||
+          typeof item.color !== 'string' || !item.color || item.color.length > 100 ||
+          !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100) {
+        return reply({ error: 'Choose a valid size, color and quantity for every piece.' }, 400)
       }
-      seen.add(String(product.id))
-      items.push({
-        productId: String(product.id), sku: `WEB-${product.id}`, name: product.name,
-        size: 'Standard', color: product.colors.split(' · ')[0], qty: item.quantity,
-        unitPrice: product.price, image: product.image,
-      })
+      const key = JSON.stringify([String(item.productId), item.size, item.color])
+      if (seen.has(key)) return reply({ error: 'Combine repeated variants before checkout.' }, 400)
+      seen.add(key)
+      items.push({ productId: String(item.productId), size: item.size, color: item.color, qty: item.quantity })
     }
-    const subtotal = items.reduce((sum, item) => sum + item.unitPrice * item.qty, 0)
-    const row = {
-      id: `WEB-${session.user.id}-${input.requestId}`,
-      customer_email: session.user.email,
-      customer_name: `${input.firstName.trim()} ${input.lastName.trim()}`,
-      phone: input.phone.trim(),
-      shipping_address: [input.street, input.city, input.postalCode].map(value => value.trim()).join(', '),
-      items, subtotal, tax: 0, total: subtotal + (subtotal >= 2500 ? 0 : 180),
-      payment_method: `Demo · ${input.payment}`, channel: 'Online', status: 'Pending',
-      created_at: new Date().toISOString(),
+    // Pricing, exact SKU allocation, ownership, stock and idempotency share one database transaction.
+    const saved = await session.supabase.rpc('create_sales_order', {
+      request_id: input.requestId,
+      requested_items: items,
+      details: {
+        customerName: `${input.firstName.trim()} ${input.lastName.trim()}`,
+        phone: input.phone.trim(),
+        shippingAddress: [input.street, input.city, input.postalCode].map(value => value.trim()).join(', '),
+        paymentMethod: `Demo · ${input.payment}`, channel: 'Online',
+      },
+    })
+    if (saved.error) {
+      const status = saved.error.code === '42501' ? 403 : saved.error.code === '22023' ? 400 : ['23505', 'P0001'].includes(saved.error.code) ? 409 : 502
+      return reply({ error: status === 502 ? 'Supabase could not confirm the order. Your bag is retained; retry with the same reference.' : saved.error.message }, status)
     }
-    // The primary key makes retries safe, including simultaneous requests.
-    const saved = await session.supabase.from('orders').insert(row).select('*').single()
-    if (!saved.error && saved.data) return reply({ order: orderView(saved.data) }, 201)
-    if (saved.error?.code === '23505') {
-      const existing = await session.supabase.from('orders').select('*')
-        .eq('id', row.id).eq('customer_email', session.user.email).single()
-      const stored = existing.data
-      if (!existing.error && stored &&
-          Array.isArray(stored.items) && stored.items.length === row.items.length &&
-          stored.items.every((item: { productId: string; qty: number; unitPrice: number }, index: number) =>
-            item.productId === row.items[index].productId && item.qty === row.items[index].qty &&
-            item.unitPrice === row.items[index].unitPrice) &&
-          stored.shipping_address === row.shipping_address &&
-          stored.phone === row.phone && stored.customer_name === row.customer_name &&
-          [row.payment_method, input.payment].includes(stored.payment_method) && Number(stored.total) === row.total) {
-        return reply({ order: orderView(stored) })
-      }
-      return reply({ error: 'This order reference already exists with different details. Check your orders before retrying.' }, 409)
-    }
-    return reply({ error: 'Supabase could not confirm the order. Your bag is retained. Retry with the same checkout reference.' }, 502)
+    const order = Array.isArray(saved.data) ? saved.data[0] : saved.data
+    if (!order?.id) return reply({ error: 'Supabase did not confirm the order. Your bag is retained.' }, 502)
+    return reply({ order: orderView(order) }, 201)
   } catch {
     return reply({ error: 'The order service is unavailable. Your bag is retained.' }, 503)
   }

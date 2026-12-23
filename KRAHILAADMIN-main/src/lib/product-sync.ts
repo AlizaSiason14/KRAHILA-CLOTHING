@@ -36,7 +36,7 @@ export async function loadCatalog() {
         ({
           sku: row.sku,
           productId: row.product_id,
-          productName: row.product_name,
+          productName: products.data.find(product => product.id === row.product_id)?.name || row.product_name,
           size: row.size,
           color: row.color,
           warehouse: row.warehouse,

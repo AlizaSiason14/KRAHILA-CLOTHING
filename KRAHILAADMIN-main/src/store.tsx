@@ -6,7 +6,7 @@ import {
   saveSharedCategory,
   saveSharedSupplier,
 } from "./lib/purchasing"
-import { fetchOrders, orderToRow } from "./lib/orders"
+import { fetchOrders, orderToRow, orderFromRow } from "./lib/orders"
 import {
   createContext,
   useCallback,
@@ -1079,58 +1079,45 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState((s) => ({ ...s, cart: [] }))
   }
 
+  const pendingSale = useRef<{ id: string; signature: string } | null>(null)
+
   const placeOrder: StoreContextValue["placeOrder"] = async (input) => {
     if (orderMutation.current) return null
     orderMutation.current = true
     setOrdersSaving(true)
     setOrdersError("")
     try {
-      const subtotal = input.items.reduce(
-        (sum, item) => sum + item.unitPrice * item.qty,
-        0,
-      )
-      const tax =
-        Math.round(subtotal * (state.settings.taxRate / 100) * 100) / 100
-      const total = Math.round((subtotal + tax) * 100) / 100
-      const order: Order = {
-        id: `ORD-${generateUuid()}`,
-        customerName: input.customerName,
-        customerEmail: input.customerEmail,
-        shippingAddress: input.shippingAddress,
-        phone: input.phone,
-        items: input.items,
-        subtotal,
-        tax,
-        total,
-        paymentMethod: input.paymentMethod,
-        status: input.channel === "POS" ? "Delivered" : "Pending",
-        createdAt: new Date().toISOString(),
-        channel: input.channel,
+      const lines = input.items.map(item => ({ productId: item.productId, size: item.size, color: item.color, qty: item.qty }))
+      const details = { customerName: input.customerName, customerEmail: input.customerEmail, shippingAddress: input.shippingAddress, phone: input.phone, paymentMethod: input.paymentMethod, channel: input.channel }
+      const signature = JSON.stringify({ lines, details })
+      if (!pendingSale.current) {
+        try { pendingSale.current = JSON.parse(sessionStorage.getItem('krahila-pending-sale') || 'null') } catch { /* in-memory retry remains available */ }
       }
-
-      const { data, error } = await supabase
-        .from("orders")
-        .insert(orderToRow(order))
-        .select("id")
-        .single()
-      if (error) throw new Error(error.message)
-      if (!data) throw new Error("Supabase did not confirm the order.")
+      if (pendingSale.current && pendingSale.current.signature !== signature) throw new Error("A previous sale is awaiting confirmation. Retry the same sale or check the order registry before changing its details.")
+      pendingSale.current ||= { id: generateUuid(), signature }
+      try { sessionStorage.setItem('krahila-pending-sale', JSON.stringify(pendingSale.current)) } catch { /* keep retry ID in memory */ }
+      const { data, error } = await supabase.rpc('create_sales_order', {
+        request_id: pendingSale.current.id, requested_items: lines, details,
+      })
+      if (error) {
+        if (['22023','42501','P0001'].includes(error.code)) {
+          pendingSale.current = null
+          try { sessionStorage.removeItem('krahila-pending-sale') } catch { /* no durable mutation occurred */ }
+        }
+        throw new Error(error.message)
+      }
+      const saved = Array.isArray(data) ? data[0] : data
+      if (!saved?.id) throw new Error("Supabase did not confirm the order. Retry the same sale.")
+      const order = orderFromRow(saved)
+      const total = order.total
+      pendingSale.current = null
+      try { sessionStorage.removeItem('krahila-pending-sale') } catch { /* confirmed */ }
+      let sharedCatalog: Awaited<ReturnType<typeof loadCatalog>> | null = null
+      try { sharedCatalog = await loadCatalog() } catch { setCatalogError('Order saved. Refresh the catalog to see confirmed stock.') }
       ordersRequest.current++
       setOrdersLoading(false)
 
       setState((s) => {
-        const remaining = new Map<string, number>()
-        for (const item of input.items) {
-          const key = JSON.stringify([item.productId, item.size, item.color])
-          remaining.set(key, (remaining.get(key) || 0) + item.qty)
-        }
-        const nextInventory = s.inventory.map((item) => {
-          const key = JSON.stringify([item.productId, item.size, item.color])
-          const deducted = Math.min(item.qty, remaining.get(key) || 0)
-          remaining.set(key, (remaining.get(key) || 0) - deducted)
-          return { ...item, qty: item.qty - deducted }
-        })
-
         // Update customer spend or add customer if new
         const existingCust = s.customers.find(
           (c) =>
@@ -1167,8 +1154,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
         return {
           ...s,
-          orders: [order, ...s.orders],
-          inventory: nextInventory,
+          orders: [order, ...s.orders.filter(item => item.id !== order.id)],
+          ...(sharedCatalog || {}),
           customers: nextCustomers,
           cart: input.channel === "Online" ? [] : s.cart,
         }
@@ -1192,21 +1179,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setOrdersSaving(true)
     setOrdersError("")
     try {
-      const { data, error } = await supabase
-        .from("orders")
-        .update({ status })
-        .eq("id", orderId)
-        .select("id")
-        .single()
+      const { data, error } = await supabase.rpc('set_sales_order_status', { order_id: orderId, new_status: status })
       if (error) throw new Error(error.message)
-      if (!data) throw new Error("Supabase did not confirm the update.")
+      const saved = Array.isArray(data) ? data[0] : data
+      if (!saved?.id) throw new Error("Supabase did not confirm the update.")
+      let sharedCatalog: Awaited<ReturnType<typeof loadCatalog>> | null = null
+      try { sharedCatalog = await loadCatalog() } catch { setCatalogError('Order status saved. Refresh the catalog to see confirmed stock.') }
       ordersRequest.current++
       setOrdersLoading(false)
       setState((s) => ({
         ...s,
-        orders: s.orders.map((order) =>
-          order.id === orderId ? { ...order, status } : order,
-        ),
+        orders: s.orders.map((order) => order.id === orderId ? orderFromRow(saved) : order),
+        ...(sharedCatalog || {}),
       }))
       return true
     } catch (error) {
@@ -1345,7 +1329,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       throw new Error("Enter valid product details.")
     await saveProduct(
       product,
-      nextState.inventory.filter((item) => item.productId === id),
+      nextState.inventory.filter((item) => item.productId === id && stockChanges.some(change => change.size === item.size && change.color === item.color && change.warehouse === item.warehouse)),
     )
     setState((current) => ({
       ...current,

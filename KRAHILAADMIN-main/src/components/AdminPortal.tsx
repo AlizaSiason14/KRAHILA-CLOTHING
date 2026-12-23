@@ -1904,17 +1904,28 @@ function Sales({
   const [pay, setPay] = useState("Debit/Credit")
   const [customerName, setCustomerName] = useState("Walk-In VIP Client")
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null)
+  const [registryYear, setRegistryYear] = useState("")
+  const [registryMonth, setRegistryMonth] = useState("")
+  const [registryStatus, setRegistryStatus] = useState("")
   const [orderActionMessage, setOrderActionMessage] = useState<{
     orderId: string
     text: string
     error: boolean
   } | null>(null)
 
-  const filteredOrders = orders.filter((o) =>
-    `${o.id} ${o.customerName} ${o.status} ${o.items.map((i) => i.name).join(" ")}`
+  const registryYears = [...new Set(orders.flatMap((order) => {
+    const day = orderDay(order.createdAt)
+    return day ? [day.slice(0, 4)] : []
+  }))].sort().reverse()
+  const filteredOrders = orders.filter((o) => {
+    const day = orderDay(o.createdAt)
+    return (!registryYear || day?.slice(0, 4) === registryYear) &&
+      (!registryMonth || day?.slice(5, 7) === registryMonth) &&
+      (!registryStatus || o.status === registryStatus) &&
+      `${o.id} ${o.customerName} ${o.status} ${o.items.map((i) => i.name).join(" ")}`
       .toLowerCase()
-      .includes(search.toLowerCase()),
-  )
+      .includes(search.toLowerCase())
+  })
   const activeOrder: Order | undefined = orders.find(
     (order) => order.id === selectedOrderId,
   )
@@ -2224,6 +2235,73 @@ function Sales({
               <span aria-hidden="true" className="text-[10px] text-[#777]">
                 Syncing…
               </span>
+            )}
+          </div>
+          <div className="mb-3 grid shrink-0 grid-cols-1 gap-2 sm:grid-cols-3">
+            <label className="text-xs">
+              Year
+              <select
+                aria-label="Order year"
+                className="input mt-1 w-full"
+                value={registryYear}
+                onChange={(event) => setRegistryYear(event.target.value)}
+              >
+                <option value="">All years</option>
+                {registryYears.map((year) => (
+                  <option key={year} value={year}>{year}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs">
+              Month
+              <select
+                aria-label="Order month"
+                className="input mt-1 w-full"
+                value={registryMonth}
+                onChange={(event) => setRegistryMonth(event.target.value)}
+              >
+                <option value="">All months</option>
+                {Array.from({ length: 12 }, (_, index) => (
+                  <option key={index} value={String(index + 1).padStart(2, "0")}>
+                    {new Intl.DateTimeFormat("en", {
+                      month: "long",
+                      timeZone: "UTC",
+                    }).format(new Date(Date.UTC(2000, index, 1)))}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs">
+              Status
+              <select
+                aria-label="Order status"
+                className="input mt-1 w-full"
+                value={registryStatus}
+                onChange={(event) => setRegistryStatus(event.target.value)}
+              >
+                <option value="">All statuses</option>
+                {[...statuses, "Voided"].map((status) => (
+                  <option key={status} value={status}>{status}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs text-[#666]">
+            <span aria-live="polite">
+              {filteredOrders.length} of {orders.length} orders · Dates in UTC
+            </span>
+            {(registryYear || registryMonth || registryStatus) && (
+              <button
+                type="button"
+                className="underline underline-offset-2"
+                onClick={() => {
+                  setRegistryYear("")
+                  setRegistryMonth("")
+                  setRegistryStatus("")
+                }}
+              >
+                Clear filters
+              </button>
             )}
           </div>
           <OrderTable

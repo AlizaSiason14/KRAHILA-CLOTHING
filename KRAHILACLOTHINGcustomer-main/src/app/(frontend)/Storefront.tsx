@@ -3,8 +3,11 @@
 import Image, { type ImageProps } from 'next/image'
 import Link from 'next/link'
 import { type Product } from '@/lib/catalog'
+import { type Cart as Bag, type CartLine, cartKey, readCart, setCartVariant } from '@/lib/cart'
+type AddToCart = (product: Product, quantity?: number, size?: string, color?: string) => void
 import { CatalogProvider, useCatalog } from '@/lib/catalog-context'
 import { DemoPayment } from '@/components/DemoPayment'
+import { OrderTracking } from '@/components/OrderTracking'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 
 function StoreImage(props: Omit<ImageProps, 'width' | 'height'>) {
@@ -39,7 +42,7 @@ type CustomerOrder = {
   placed: string
   status: 'Pending' | 'Processing' | 'Shipped' | 'Delivered' | 'Voided'
   total: number
-  items: { productId: string | number; quantity: number }[]
+  items: { productId: string | number; quantity: number; size: string; color: string; sku: string; name: string }[]
   arrival: string
   paymentMethod: string
 }
@@ -84,10 +87,13 @@ function Storefront() {
   const products = useCatalog()
   const [page, setPage] = useState<Page>('home')
   const [depth, setDepth] = useState(0)
-  const [cart, setCart] = useState<Record<string, number>>(() => readStored('krahila-cart', { 1: 1, 3: 1 }))
+  const [cart, setCart] = useState<Bag>(() => readCart(readStored('krahila-cart-v2', readStored('krahila-cart', {}))))
   const [wishlist, setWishlist] = useState<(string | number)[]>(() => readStored('krahila-wishlist', [1, 2, 3, 4]))
   const [orders, setOrders] = useState<CustomerOrder[]>([])
   const [ordersMessage, setOrdersMessage] = useState('')
+  const [ordersLoading, setOrdersLoading] = useState(false)
+  const [ordersCheckedAt, setOrdersCheckedAt] = useState('')
+  const [ordersRefresh, setOrdersRefresh] = useState(0)
   const [selectedId, setSelectedId] = useState(products[0].id)
   const selected = products.find(product => product.id === selectedId) || products[0]
   const [searchOpen, setSearchOpen] = useState(false)
@@ -128,36 +134,61 @@ function Storefront() {
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [products])
-  const addToCart = (product: Product, quantity = 1) => {
-    setCart((current) => ({ ...current, [product.id]: (current[product.id] || 0) + quantity }))
-    notify(`${product.name} added to your bag`)
+  const addToCart: AddToCart = (product, quantity = 1, size, color) => {
+    if (!size || !color) { openProduct(product); notify('Choose a size and color before adding this piece.'); return }
+    const line: CartLine = { productId: String(product.id), size, color, quantity }
+    const stock = (product.variants || []).filter(item => item.size === size && item.color === color).reduce((sum, item) => sum + item.qty, 0)
+    const key = cartKey(line)
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity + (cart[key]?.quantity || 0) > Math.min(stock, 100)) { notify('Choose a quantity within the available stock.'); return }
+    setCart(current => ({ ...current, [key]: { ...line, quantity: quantity + (current[key]?.quantity || 0) } }))
+    notify(`${product.name} · ${size} · ${color} added to your bag`)
   }
   const openProduct = (product: Product) => {
     setSelectedId(product.id)
     navigate('product', product.id)
   }
-  const cartCount = Object.values(cart).reduce((total, quantity) => total + quantity, 0)
-  useEffect(() => window.localStorage.setItem('krahila-cart', JSON.stringify(cart)), [cart])
+  const cartCount = Object.values(cart).reduce((total, line) => total + line.quantity, 0)
+  useEffect(() => window.localStorage.setItem('krahila-cart-v2', JSON.stringify(cart)), [cart])
   useEffect(() => window.localStorage.setItem('krahila-wishlist', JSON.stringify(wishlist)), [wishlist])
   useEffect(() => {
     if (!['account', 'tracking', 'checkout'].includes(page)) return
     let cancelled = false
+    let pending = false
     async function loadOrders() {
+      if (pending) return
+      pending = true
+      setOrdersLoading(true)
       try {
         const response = await fetch('/api/orders', { cache: 'no-store' })
         const result = await response.json()
-        if (!response.ok) throw new Error(result.error || 'Unable to load orders.')
-        if (!cancelled) { setOrders(result.orders); setOrdersMessage('') }
-      } catch (error) {
-        if (!cancelled) {
-          setOrders([])
-          setOrdersMessage(error instanceof Error ? error.message : 'Unable to load orders.')
+        if (!response.ok) {
+          if (response.status === 401 && !cancelled) setOrders([])
+          throw new Error(result.error || 'Unable to load orders.')
         }
+        if (!cancelled) {
+          setOrders(result.orders)
+          setOrdersMessage('')
+          setOrdersCheckedAt(new Date().toLocaleTimeString())
+        }
+      } catch (error) {
+        if (!cancelled) setOrdersMessage(error instanceof Error ? error.message : 'Unable to load orders.')
+      } finally {
+        pending = false
+        if (!cancelled) setOrdersLoading(false)
       }
     }
+    const refreshWhenVisible = () => { if (!document.hidden) void loadOrders() }
     void loadOrders()
-    return () => { cancelled = true }
-  }, [page])
+    const timer = window.setInterval(refreshWhenVisible, 15000)
+    window.addEventListener('focus', refreshWhenVisible)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshWhenVisible)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+    }
+  }, [page, ordersRefresh])
 
   return (
     <div className="app-shell">
@@ -192,9 +223,9 @@ function Storefront() {
               />
             )}
             {page === 'cart' && <Cart cart={cart} setCart={setCart} navigate={navigate} moveToWishlist={(id) => setWishlist((current) => current.includes(id) ? current : [...current, id])} notify={notify} />}
-            {ordersMessage && ['account', 'tracking', 'checkout'].includes(page) && <p role="status" className="section">{ordersMessage} <Link href="/account">Open your account</Link></p>}
+            {ordersMessage && ['account', 'checkout'].includes(page) && <p role="status" className="section">{ordersMessage} <Link href="/account">Open your account</Link></p>}
             {page === 'checkout' && <Checkout cart={cart} setCart={setCart} navigate={navigate} notify={notify} placeOrder={(order) => setOrders((current) => [order, ...current.filter(item => item.id !== order.id)])} />}
-            {page === 'tracking' && <Tracking orders={orders} />}
+            {page === 'tracking' && <OrderTracking orders={orders} loading={ordersLoading} error={ordersMessage} checkedAt={ordersCheckedAt} onRefresh={() => setOrdersRefresh(current => current + 1)} />}
             {page === 'about' && <About navigate={navigate} />}
             {page === 'contact' && <Contact notify={notify} />}
             {page === 'account' && <Account orders={orders} wishlistCount={wishlist.length} navigate={navigate} notify={notify} />}
@@ -342,7 +373,7 @@ function ProductCard({ product, openProduct, action }: { product: Product; openP
   return <article className="product-card"><button className="product-click" onClick={() => openProduct(product)}><div className="product-image"><StoreImage src={product.image} alt={product.name} />{product.badge && <span className={`pill ${product.badge === 'Sale' ? 'sale' : 'light'}`}>{product.badge}</span>}</div><div className="product-info"><small>{product.audience} · {product.category} · ★ {product.rating} ({product.reviewCount})</small><h3>{product.name}</h3><p>{money(product.price)} <span>· {product.colors}</span></p></div></button>{action}</article>
 }
 
-function Shop({ openProduct, addToCart }: { openProduct: (product: Product) => void; addToCart: (product: Product) => void }) {
+function Shop({ openProduct, addToCart }: { openProduct: (product: Product) => void; addToCart: AddToCart }) {
   const products = useCatalog()
   const lowestPrice = Math.min(...products.map((product) => product.price))
   const highestPrice = Math.max(...products.map((product) => product.price))
@@ -390,13 +421,9 @@ function Shop({ openProduct, addToCart }: { openProduct: (product: Product) => v
   </>
 }
 
-function ProductDetail({ product, addToCart, isSaved, toggleSaved }: { product: Product; addToCart: (product: Product, quantity?: number) => void; isSaved: boolean; toggleSaved: () => void }) {
+function ProductDetail({ product, addToCart, isSaved, toggleSaved }: { product: Product; addToCart: AddToCart; isSaved: boolean; toggleSaved: () => void }) {
   const colorChoices = product.colors.split(' · ')
-  const availableSizes = product.sizes?.length ? product.sizes : product.audience === 'Baby'
-    ? ['0–3M', '3–6M', '6–12M', '12–18M']
-    : product.audience === 'Teenager'
-      ? ['XS', 'S', 'M', 'L']
-      : ['XS', 'S', 'M', 'L', 'XL']
+  const availableSizes = product.sizes || []
   const colorPalette: Record<string, string> = {
     Black: '#242625', Burgundy: '#743f46', Chalk: '#f2f0e8', Charcoal: '#555957',
     Chestnut: '#714b35', Cream: '#e8dfcf', Ecru: '#d8ccb8', Espresso: '#49362c',
@@ -408,6 +435,7 @@ function ProductDetail({ product, addToCart, isSaved, toggleSaved }: { product: 
   const [color, setColor] = useState(colorChoices[0])
   const [quantity, setQuantity] = useState(1)
   const [image, setImage] = useState(product.image)
+  const stock = (product.variants || []).filter(item => item.size === size && item.color === color).reduce((sum, item) => sum + item.qty, 0)
   const colorImage = (item: string) => productColorImages[product.id]?.[item] ?? product.image
   const imageChoices = product.images?.length
     ? product.images.map((src, index) => ({ color: `Picture ${index + 1}`, src }))
@@ -415,13 +443,13 @@ function ProductDetail({ product, addToCart, isSaved, toggleSaved }: { product: 
   return <section className="product-page section">
     <div className="breadcrumbs">Home / Shop / {product.audience} / {product.category} / {product.name}</div>
     <div className="product-overview">
-      <div className="gallery"><div className="gallery-main"><StoreImage src={image} alt={`${product.name} in ${color}`} /><span className="pill sale">Limited price</span></div><div className="thumbnails">{imageChoices.map((choice) => <button className={choice.src === image ? 'selected' : ''} key={choice.color} onClick={() => { setColor(choice.color); setImage(choice.src) }}><StoreImage src={choice.src} alt={`${product.name} in ${choice.color}`} /></button>)}</div></div>
+      <div className="gallery"><div className="gallery-main"><StoreImage src={image} alt={`${product.name} in ${color}`} /><span className="pill sale">Limited price</span></div><div className="thumbnails">{imageChoices.map((choice) => <button className={choice.src === image ? 'selected' : ''} key={choice.color} onClick={() => { if (colorChoices.includes(choice.color)) setColor(choice.color); setImage(choice.src) }}><StoreImage src={choice.src} alt={`${product.name} in ${choice.color}`} /></button>)}</div></div>
       <div className="purchase-panel"><div><span className="eyebrow">{product.audience} · {product.category}</span><span className="rating">★ {product.rating} ({product.reviewCount} reviews)</span></div><h1>{product.name}</h1><p className="lead">{product.description || 'A considered everyday layer with a clean structure and comfortable movement.'}</p><div className="price">{money(product.price)} <del>{money(product.price + 700)}</del><span className="pill sale">Save ₱700</span></div>
         <div className="payment-note">Pay in 3 interest-free installments with GCash.</div>
         <fieldset><legend>Color <span>{color}</span></legend><div className="color-options">{colorChoices.map((item) => <button key={item} className={color === item ? 'selected' : ''} aria-label={`Select ${item}`} style={{ background: colorPalette[item] || '#8a8a82' }} onClick={() => { setColor(item); setImage(colorImage(item)) }} />)}</div></fieldset>
         <fieldset><legend>Size <button onClick={() => window.alert(product.audience === 'Baby' ? 'Baby size guide: choose by age. For the best fit, check the child’s height and weight.' : 'Size guide: XS 32–34, S 34–36, M 36–38, L 38–40, XL 40–42')}>Size guide</button></legend><div className="size-options" style={{ gridTemplateColumns: `repeat(${availableSizes.length}, 1fr)` }}>{availableSizes.map((item) => <button className={size === item ? 'selected' : ''} onClick={() => setSize(item)} key={item}>{item}</button>)}</div></fieldset>
-        <div className="stock">● In stock · Ready to ship in 1–2 days</div>
-        <div className="buy-row"><div className="quantity"><button onClick={() => setQuantity(Math.max(1, quantity - 1))}>−</button><span>{quantity}</span><button onClick={() => setQuantity(quantity + 1)}>+</button></div><button className="button primary" onClick={() => addToCart(product, quantity)}>Add to bag · {money(product.price * quantity)}</button></div>
+        <div className="stock">{stock > 0 ? `● ${stock} available in ${size} / ${color}` : 'Out of stock in this size and color'}</div>
+        <div className="buy-row"><div className="quantity"><button onClick={() => setQuantity(Math.max(1, quantity - 1))}>−</button><span>{quantity}</span><button onClick={() => setQuantity(Math.min(100, quantity + 1))}>+</button></div><button className="button primary" disabled={!size || !color || quantity > stock} onClick={() => addToCart(product, quantity, size, color)}>Add to bag · {money(product.price * quantity)}</button></div>
         <button className={`save-button ${isSaved ? 'saved' : ''}`} onClick={toggleSaved}>{isSaved ? '♥ Saved to your wishlist' : '♡ Save to wishlist'}</button>
         <div className="benefits"><p><b>Complimentary delivery</b><span>On orders over ₱2,500</span></p><p><b>Easy returns</b><span>Within 14 days of delivery</span></p><p><b>Secure checkout</b><span>GCash, cards, and COD</span></p></div>
         <article className="product-review"><div><span className="stars" aria-label={`${product.rating} out of 5 stars`}>★★★★★</span><b>Verified purchase</b></div><blockquote>“{product.review.quote}”</blockquote><p><b>{product.review.author}</b><span>{product.review.location}</span></p></article>
@@ -430,33 +458,41 @@ function ProductDetail({ product, addToCart, isSaved, toggleSaved }: { product: 
   </section>
 }
 
-function Wishlist({ ids, openProduct, addToCart, remove, notify }: { ids: (string | number)[]; openProduct: (product: Product) => void; addToCart: (product: Product) => void; remove: (id: string | number) => void; notify: (message: string) => void }) {
+function Wishlist({ ids, openProduct, addToCart, remove, notify }: { ids: (string | number)[]; openProduct: (product: Product) => void; addToCart: AddToCart; remove: (id: string | number) => void; notify: (message: string) => void }) {
   const products = useCatalog()
   const saved = products.filter((product) => ids.includes(product.id))
-  return <><section className="page-intro compact"><b className="eyebrow">Your edit</b><h1>Saved pieces</h1><p>Keep an eye on the pieces that feel like you. We’ll let you know when stock is moving.</p><div className="intro-actions"><button className="button secondary" onClick={() => { navigator.clipboard?.writeText(window.location.href); notify('Wishlist link copied') }}>Share wishlist</button><button className="button primary" onClick={() => { saved.forEach((product) => addToCart(product)); notify('Available pieces added to your bag') }}>Add all to bag</button></div></section><section className="section"><div className="product-grid">{saved.map((product) => <ProductCard key={product.id} product={product} openProduct={openProduct} action={<div className="saved-actions"><button onClick={() => addToCart(product)}>Add to bag</button><button aria-label={`Remove ${product.name}`} onClick={() => remove(product.id)}>Remove</button></div>} />)}</div>{!saved.length && <div className="empty"><h2>Your wishlist is ready for you</h2><p>Save pieces from the shop and they’ll appear here.</p></div>}</section></>
+  return <><section className="page-intro compact"><b className="eyebrow">Your edit</b><h1>Saved pieces</h1><p>Keep an eye on the pieces that feel like you. We’ll let you know when stock is moving.</p><div className="intro-actions"><button className="button secondary" onClick={() => { navigator.clipboard?.writeText(window.location.href); notify('Wishlist link copied') }}>Share wishlist</button><button className="button primary" onClick={() => { if (saved[0]) openProduct(saved[0]); notify('Choose size and color for each saved piece.') }}>Choose options</button></div></section><section className="section"><div className="product-grid">{saved.map((product) => <ProductCard key={product.id} product={product} openProduct={openProduct} action={<div className="saved-actions"><button onClick={() => addToCart(product)}>Add to bag</button><button aria-label={`Remove ${product.name}`} onClick={() => remove(product.id)}>Remove</button></div>} />)}</div>{!saved.length && <div className="empty"><h2>Your wishlist is ready for you</h2><p>Save pieces from the shop and they’ll appear here.</p></div>}</section></>
 }
 
-function Cart({ cart, setCart, navigate, moveToWishlist, notify }: { cart: Record<string, number>; setCart: React.Dispatch<React.SetStateAction<Record<string, number>>>; navigate: (page: Page) => void; moveToWishlist: (id: string | number) => void; notify: (message: string) => void }) {
+function Cart({ cart, setCart, navigate, moveToWishlist, notify }: { cart: Bag; setCart: React.Dispatch<React.SetStateAction<Bag>>; navigate: (page: Page) => void; moveToWishlist: (id: string | number) => void; notify: (message: string) => void }) {
   const products = useCatalog()
-  const items = products.filter((product) => cart[product.id])
-  const subtotal = items.reduce((sum, product) => sum + product.price * cart[product.id], 0)
-  const update = (id: string | number, quantity: number) => setCart((current) => quantity <= 0 ? Object.fromEntries(Object.entries(current).filter(([key]) => key !== String(id))) : { ...current, [id]: quantity })
-  return <section className="section cart-page"><div className="cart-heading"><div><span className="eyebrow">Your selection</span><h1>Shopping bag</h1><p>{items.length} considered pieces, ready when you are.</p></div><button className="text-link" onClick={() => navigate('shop')}>Continue shopping →</button></div>
-    <div className="cart-layout"><div className="cart-items">{items.map((product) => <article key={product.id}><StoreImage src={product.image} alt={product.name} /><div><small>{product.category}</small><h3>{product.name}</h3><p>{product.colors.split(' · ')[0]} · {product.audience === 'Baby' ? '6–12M' : 'M'}</p><div className="cart-item-actions"><button onClick={() => { moveToWishlist(product.id); update(product.id, 0); notify(`${product.name} moved to your wishlist`) }}>Move to wishlist</button><button onClick={() => update(product.id, 0)}>Remove</button></div></div><div className="quantity"><button onClick={() => update(product.id, cart[product.id] - 1)}>−</button><span>{cart[product.id]}</span><button onClick={() => update(product.id, cart[product.id] + 1)}>+</button></div><b>{money(product.price * cart[product.id])}</b></article>)}</div>
-      <aside className="summary"><h2>Order summary</h2><p><span>Subtotal</span><b>{money(subtotal)}</b></p><p><span>Delivery</span><b>{subtotal >= 2500 ? 'Complimentary' : money(180)}</b></p><p className="total"><span>Total</span><b>{money(subtotal + (subtotal >= 2500 ? 0 : 180))}</b></p><button className="button primary" disabled={!items.length} onClick={() => navigate('checkout')}>Secure checkout →</button><small>GCash · Visa · Mastercard · COD</small></aside>
+  const items = Object.entries(cart).map(([key, line]) => ({ key, line, product: products.find(product => String(product.id) === line.productId) }))
+  const subtotal = items.reduce((sum, { product, line }) => sum + (product?.price || 0) * line.quantity, 0)
+  const update = (key: string, patch: Partial<CartLine>) => setCart(current => setCartVariant(current, key, patch))
+  const valid = items.length > 0 && items.every(({ product, line }) => product && line.size && line.color && (product.variants || []).filter(item => item.size === line.size && item.color === line.color).reduce((sum, item) => sum + item.qty, 0) >= line.quantity)
+  return <section className="section cart-page"><div className="cart-heading"><div><span className="eyebrow">Your selection</span><h1>Shopping bag</h1><p>{items.length} selected variants.</p></div><button className="text-link" onClick={() => navigate('shop')}>Continue shopping →</button></div>
+    <div className="cart-layout"><div className="cart-items">{items.map(({ key, product, line }) => <article key={key}>
+      {product && <StoreImage src={product.image} alt={product.name} />}<div><small>{product?.category}</small><h3>{product?.name || 'Product no longer available'}</h3>
+      <label>Size<select aria-label={`Size for ${product?.name || line.productId}`} value={line.size} onChange={event => update(key, { size: event.target.value })}><option value="">Choose size</option>{(product?.sizes || []).map(size => <option key={size}>{size}</option>)}</select></label>
+      <label>Color<select aria-label={`Color for ${product?.name || line.productId}`} value={line.color} onChange={event => update(key, { color: event.target.value })}><option value="">Choose color</option>{(product?.colors.split(' · ') || []).map(color => <option key={color}>{color}</option>)}</select></label>
+      <div className="cart-item-actions"><button onClick={() => { moveToWishlist(product?.id || line.productId); update(key, { quantity: 0 }); notify('Piece moved to your wishlist') }}>Move to wishlist</button><button onClick={() => update(key, { quantity: 0 })}>Remove</button></div></div>
+      <div className="quantity"><button aria-label={`Decrease ${product?.name || line.productId}`} onClick={() => update(key, { quantity: line.quantity - 1 })}>−</button><span>{line.quantity}</span><button aria-label={`Increase ${product?.name || line.productId}`} disabled={line.quantity >= 100} onClick={() => update(key, { quantity: line.quantity + 1 })}>+</button></div><b>{money((product?.price || 0) * line.quantity)}</b>
+    </article>)}</div>
+      <aside className="summary"><h2>Order summary</h2><p><span>Subtotal</span><b>{money(subtotal)}</b></p><p><span>Delivery</span><b>{subtotal >= 2500 ? 'Complimentary' : money(180)}</b></p><p className="total"><span>Total</span><b>{money(subtotal + (subtotal >= 2500 ? 0 : 180))}</b></p>{!valid && items.length > 0 && <p role="alert">Choose an available size, color and quantity for every piece before checkout.</p>}<button className="button primary" disabled={!valid} onClick={() => navigate('checkout')}>Secure checkout →</button><small>GCash · Visa · Mastercard · COD</small></aside>
     </div>
   </section>
 }
 
-function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Record<string, number>; setCart: React.Dispatch<React.SetStateAction<Record<string, number>>>; navigate: (page: Page) => void; notify: (message: string) => void; placeOrder: (order: CustomerOrder) => void }) {
+function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Bag; setCart: React.Dispatch<React.SetStateAction<Bag>>; navigate: (page: Page) => void; notify: (message: string) => void; placeOrder: (order: CustomerOrder) => void }) {
   const products = useCatalog()
   const [confirmed, setConfirmed] = useState<CustomerOrder | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [requestId, setRequestId] = useState('')
   const [paymentFields, setPaymentFields] = useState<FormData | null>(null)
-  const items = products.filter(product => cart[product.id])
-  const total = items.reduce((sum, product) => sum + product.price * cart[product.id], 0)
+  const items = Object.values(cart).map(line => ({ ...line, product: products.find(product => String(product.id) === line.productId) }))
+  const total = items.reduce((sum, line) => sum + (line.product?.price || 0) * line.quantity, 0)
+  const valid = items.length > 0 && items.every(line => line.product && line.size && line.color)
   const delivery = total >= 2500 ? 0 : 180
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -485,7 +521,7 @@ function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Record<string
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           requestId: id,
-          items: items.map(product => ({ productId: product.id, quantity: cart[product.id] })),
+          items: items.map(({ productId, size, color, quantity }) => ({ productId, size, color, quantity })),
           firstName: fields.get('firstName'), lastName: fields.get('lastName'),
           phone: fields.get('phone'), street: fields.get('street'),
           city: fields.get('city'), postalCode: fields.get('postalCode'),
@@ -518,7 +554,7 @@ function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Record<string
   return <section className="checkout section">
     <div className="checkout-head"><h1>Complete your order</h1><p>Sign in to your account before placing an order.</p><Link href="/account">Open your account</Link></div>
     <form onSubmit={submit}>
-      <fieldset disabled={saving || !items.length} className="checkout-form">
+      <fieldset disabled={saving || !valid} className="checkout-form">
         <h2>Contact & delivery</h2>
         <div className="form-grid">
           <label>First name<input name="firstName" required maxLength={80} /></label>
@@ -535,11 +571,11 @@ function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Record<string
       </fieldset>
       <aside className="summary">
         <h2>Your order</h2>
-        {items.map(product => <div className="checkout-item" key={product.id}><StoreImage src={product.image} alt="" /><span>{product.name}<small>Qty {cart[product.id]}</small></span><b>{money(product.price * cart[product.id])}</b></div>)}
+        {items.map(line => <div className="checkout-item" key={cartKey(line)}>{line.product && <StoreImage src={line.product.image} alt="" />}<span>{line.product?.name || 'Unavailable product'}<small>{line.size} · {line.color} · Qty {line.quantity}</small></span><b>{money((line.product?.price || 0) * line.quantity)}</b></div>)}
         <p><span>Subtotal</span><b>{money(total)}</b></p><p><span>Delivery</span><b>{money(delivery)}</b></p>
         <p className="total"><span>Total</span><b>{money(total + delivery)}</b></p>
         {error && <p role="alert">{error}</p>}
-        <button className="button primary" type="submit" disabled={saving || !items.length}>{saving ? 'Saving order…' : 'Continue to demo payment'}</button>
+        <button className="button primary" type="submit" disabled={saving || !valid}>{saving ? 'Saving order…' : 'Continue to demo payment'}</button>
         <button type="button" className="text-link" disabled={saving} onClick={() => navigate('cart')}>Return to bag</button>
       </aside>
     </form>
@@ -556,20 +592,6 @@ function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Record<string
   </section>
 }
 
-function Tracking({ orders }: { orders: CustomerOrder[] }) {
-  const [query, setQuery] = useState('')
-  const [searched, setSearched] = useState('')
-  const selected = searched ? orders.find(order => order.id.toLowerCase() === searched.toLowerCase()) : orders[0]
-  return <section className="tracking section">
-    <div className="tracking-copy"><h1>Track your order</h1>
-      <form onSubmit={event => { event.preventDefault(); setSearched(query.trim()) }}>
-        <input aria-label="Order number" value={query} onChange={event => setQuery(event.target.value)} placeholder="Order number" required />
-        <button className="button primary">Track order</button>
-      </form>
-    </div>
-    {selected ? <div className="tracking-card"><h2>{selected.id}</h2><p>Status {selected.status}</p><p>Placed {selected.placed}</p><p>Total {money(selected.total)}</p></div> : <p>{searched ? 'No matching order in your account.' : 'Sign in to view your saved orders.'}</p>}
-  </section>
-}
 
 function About({ navigate }: { navigate: (page: Page) => void }) {
   return <><section className="about-hero"><StoreImage src="/assets/d8e8b.png" alt="Inside the Krahila studio" /><div><span className="pill light">Our story</span><h1>Clothing with room<br />for who you are.</h1><p>Krahila began with a belief that getting dressed should feel expressive, uncomplicated, and entirely your own.</p></div></section><section className="story section"><div><span className="eyebrow">Designed in the Philippines</span><h2>We make the pieces that stay.</h2><p>We work from Talisay City, building collections around real wardrobes and everyday movement. Each piece balances proportion, function, and feeling—never noise.</p><button className="button primary" onClick={() => navigate('shop')}>Explore the collection</button></div><StoreImage src="/assets/f5742.png" alt="Krahila founder in the studio" /></section></>
@@ -589,10 +611,10 @@ function Account({ orders, wishlistCount, navigate, notify }: { orders: Customer
   const [view, setView] = useState<'overview' | 'orders'>('overview')
   const activeOrders = orders.filter((order) => order.status !== 'Delivered')
   const orderCard = (order: CustomerOrder) => {
-    const orderProducts = order.items.map((item) => ({ ...item, product: products.find((product) => product.id === item.productId) })).filter((item) => item.product)
+    const orderProducts = order.items.map((item) => ({ ...item, product: products.find((product) => product.id === item.productId) }))
     const first = orderProducts[0]
     const pieceCount = order.items.reduce((sum, item) => sum + item.quantity, 0)
-    return <article className="customer-order" key={order.id}><div className="order-card-head"><div><h3>Order {order.id}</h3><p>Placed {order.placed}</p></div><span className={`order-status ${order.status.toLowerCase().replaceAll(' ', '-')}`}>{order.status}</span></div><div className="order-card-body">{first?.product && <StoreImage src={first.product.image} alt={first.product.name} />}<div><b>{first?.product?.name}{orderProducts.length > 1 ? ` + ${orderProducts.length - 1} more` : ''}</b><p>{pieceCount} {pieceCount === 1 ? 'piece' : 'pieces'} · {money(order.total)}</p><small>{order.arrival}</small></div><div className="order-card-actions"><button className="button primary" onClick={() => navigate('tracking')}>{order.status === 'Delivered' ? 'View details' : 'Track order'}</button><button className="button secondary" onClick={() => notify(`Order ${order.id} details opened`)}>Receipt</button></div></div></article>
+    return <article className="customer-order" key={order.id}><div className="order-card-head"><div><h3>Order {order.id}</h3><p>Placed {order.placed}</p></div><span className={`order-status ${order.status.toLowerCase().replaceAll(' ', '-')}`}>{order.status}</span></div><div className="order-card-body">{first?.product && <StoreImage src={first.product.image} alt={first.product.name} />}<div><b>{first?.product?.name}{orderProducts.length > 1 ? ` + ${orderProducts.length - 1} more` : ''}</b><p>{pieceCount} {pieceCount === 1 ? 'piece' : 'pieces'} · {money(order.total)}</p><small>{order.arrival}</small>{orderProducts.map((item, index) => <p key={`${item.sku}-${index}`}>{item.quantity} × {item.name} · {item.size} · {item.color}</p>)}</div><div className="order-card-actions"><button className="button primary" onClick={() => navigate('tracking')}>{order.status === 'Delivered' ? 'View details' : 'Track order'}</button><button className="button secondary" onClick={() => notify(`Order ${order.id} details opened`)}>Receipt</button></div></div></article>
   }
   return <><section className="account-heading"><div><span className="eyebrow">My Krahila</span><h1>Good morning, Ana.</h1><p>Manage your orders, saved pieces, details, and account security.</p></div><div className="member-status"><span>AR</span><div><small>Krahila member</small><b>Since March 2024</b></div></div></section><section className="account-dashboard section"><aside className="account-sidebar"><div className="profile-summary"><span>AR</span><div><b>Ana Reyes</b><small>ana.reyes@email.com</small></div></div><button className={view === 'overview' ? 'active' : ''} onClick={() => setView('overview')}>Overview</button><button className={view === 'orders' ? 'active' : ''} onClick={() => setView('orders')}>Orders <span>{orders.length}</span></button><button onClick={() => navigate('wishlist')}>Wishlist <span>{wishlistCount}</span></button><button onClick={() => notify('Profile settings opened')}>Profile</button><button className="logout" onClick={() => navigate('access')}>Sign out</button></aside><div className="account-content">{view === 'overview' ? <><div className="account-stats"><button onClick={() => setView('orders')}><b>{activeOrders.length}</b><span>Active orders</span><small>{activeOrders[0]?.arrival || 'Nothing in transit'}</small></button><button onClick={() => navigate('wishlist')}><b>{wishlistCount}</b><span>Saved pieces</span><small>View your wishlist</small></button><button onClick={() => navigate('cart')}><b>1</b><span>Open bag</span><small>Ready when you are</small></button></div><div className="account-section-title"><div><h2>Recent order</h2><p>Your latest Krahila purchase.</p></div><button className="text-link" onClick={() => setView('orders')}>View all orders →</button></div>{orders[0] ? orderCard(orders[0]) : <div className="empty"><h2>No orders yet</h2><p>Your completed orders will appear here.</p><button className="button primary" onClick={() => navigate('shop')}>Start shopping</button></div>}</> : <><div className="account-section-title"><div><span className="eyebrow">Order history</span><h2>Your orders</h2><p>Review purchases, delivery progress, and receipts.</p></div></div><div className="order-list">{orders.map(orderCard)}</div></>}</div></section></>
 }

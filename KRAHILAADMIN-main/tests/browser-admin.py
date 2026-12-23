@@ -83,8 +83,19 @@ class Backend:
         if path == '/rest/v1/rpc/save_catalog_product':
             if self.fail_catalog: return fail('Catalog save rejected')
             self.products = [value for value in self.products if value['id'] != body['product']['id']]+[body['product']]
-            self.inventory = [value for value in self.inventory if value['product_id'] != body['product']['id']]+body['variants']
+            self.inventory = [value for value in self.inventory if value['sku'] not in [variant['sku'] for variant in body['variants']]]+body['variants']
             return ok(None)
+        if path == '/rest/v1/rpc/create_sales_order':
+            details = body['details']
+            items = [{**item, 'sku': 'TEST-'+item['size'], 'name': 'Test shirt', 'unitPrice': 100, 'image': ''} for item in body['requested_items']]
+            subtotal = sum(item['qty']*item['unitPrice'] for item in items)
+            order = {'id': 'SALE-'+body['request_id'], 'customer_name': details['customerName'], 'customer_email': details['customerEmail'], 'shipping_address': details['shippingAddress'], 'phone': details['phone'], 'items': items, 'subtotal': subtotal, 'tax': subtotal*.12, 'total': subtotal*1.12, 'payment_method': details['paymentMethod'], 'status': 'Delivered', 'channel': details['channel'], 'created_at': '2026-12-23T00:00:00Z'}
+            self.pending_orders.append((route, order))
+            return
+        if path == '/rest/v1/rpc/set_sales_order_status':
+            order = next(value for value in self.orders if value['id'] == body['order_id'])
+            order['status'] = body['new_status']
+            return ok(order)
         if path == '/rest/v1/products': return ok(self.products)
         if path == '/rest/v1/inventory': return ok(self.inventory)
         if path == '/rest/v1/categories': return ok([{'name': name} for name in self.categories])
@@ -404,6 +415,44 @@ with sync_playwright() as playwright:
     page.on('pageerror', lambda error: errors.append(str(error)))
     sign_in(page)
     nav(page, 'Sales')
+    # Registry filters combine with each other and the global search.
+    prior_order = dict(backend.orders[0], id='ORD-PRIOR', created_at='2025-12-31T23:30:00-01:00', status='Shipped')
+    backend.orders.append(prior_order)
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    registry = page.get_by_role('region', name='Scrollable order registry')
+    expect(registry).to_contain_text('ORD-PRIOR')
+    page.get_by_label('Order year', exact=True).select_option('2026')
+    page.get_by_label('Order month', exact=True).select_option('01')
+    expect(registry).to_contain_text('ORD-PRIOR')  # UTC January, not local December.
+    expect(registry).not_to_contain_text('ORD-A')
+    page.get_by_label('Order status', exact=True).select_option('Pending')
+    expect(registry).to_contain_text('No matching orders found.')
+    page.get_by_label('Order month', exact=True).select_option('03')
+    expect(registry).to_contain_text('ORD-B')
+    search = page.get_by_placeholder('Search catalog, orders, SKUs...')
+    search.fill('ORD-A')
+    expect(registry).to_contain_text('No matching orders found.')
+    search.fill('ORD-B')
+    expect(registry).to_contain_text('ORD-B')
+    nav(page, 'Clear filters')
+    expect(page.get_by_label('Order year', exact=True)).to_have_value('')
+    expect(page.get_by_label('Order month', exact=True)).to_have_value('')
+    expect(page.get_by_label('Order status', exact=True)).to_have_value('')
+    expect(registry).not_to_contain_text('ORD-A')  # Clearing filters preserves search.
+    search.fill('')
+    page.get_by_label('Order status', exact=True).select_option('Voided')
+    expect(registry).to_contain_text('ORD-VOID')
+    expect(registry).not_to_contain_text('ORD-B')
+    nav(page, 'Clear filters')
+    prior_order['created_at'] = '2025-12-31T23:30:00Z'
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(page.get_by_label('Order year', exact=True).locator('option[value="2025"]')).to_have_count(1)
+    page.get_by_label('Order year', exact=True).select_option('2025')
+    expect(registry).to_contain_text('ORD-PRIOR')
+    expect(registry).not_to_contain_text('ORD-B')
+    nav(page, 'Clear filters')
+    backend.orders.remove(prior_order)
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
     expect(page.get_by_role('combobox', name='SIZE', exact=True)).to_have_value('XS')
     backend.products[0]['sizes'] = ['L']
     backend.products[0]['colors'] = ['Blue']
@@ -423,7 +472,7 @@ with sync_playwright() as playwright:
     expect(page.get_by_role('button', name='Add Item to Basket', exact=True)).to_be_disabled()
     expect(page.get_by_role('button', name='Clear', exact=True)).to_be_disabled()
     backend.orders.insert(0, submitted)
-    route.fulfill(status=200, json={'id': submitted['id']})
+    route.fulfill(status=200, json=submitted)
     expect(page.get_by_role('heading', name='Order details · '+submitted['id'], exact=True)).to_be_visible()
     page.keyboard.press('Escape')
     nav(page, 'Add Item to Basket')
