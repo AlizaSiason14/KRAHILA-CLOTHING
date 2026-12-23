@@ -1,6 +1,6 @@
 # Variant, stock and order privacy draft
 
-Status: **unmerged; sales-stock.sql has not been applied to production**. The existing purchasing, cost-basis disclosures, reports, profile/MFA flows, dashboard charts and demo payment experience are retained.
+Status: **unmerged; sales-stock.sql has not been applied to production**. A separately approved compatibility fix, `admin-order-status.sql`, is active on the live project: verified admins may update only the status column. It restores the currently deployed status-save flow without merging PR16 or changing order values. The full stock/ownership migration supersedes this compatibility policy and revokes its column grant. The existing purchasing, cost-basis disclosures, reports, profile/MFA flows, dashboard charts and demo payment experience are retained.
 
 ## Result
 
@@ -31,3 +31,10 @@ The fixture transport supplies test identities; these are not real production pa
 ## Repeating the isolated tests
 
 Use a disposable `postgres:17-alpine` Docker container named `krahila-sales-tests` with `POSTGRES_HOST_AUTH_METHOD=trust` and **no published database port**. `sales-workflow.py --database` initializes a fresh test container; it must never point at production. `--serve` exposes a local test transport on 127.0.0.1:5440. Start the two apps with that URL as their Supabase URL and a synthetic public key, then run `browser-sales-workflow.py`. The browser script resets only records inside the named disposable container. Remove the container after testing.
+
+
+## Status-save and tracking follow-up
+
+The deployed direct status update returned zero rows because the live orders table had no UPDATE RLS policy. On explicit approval, `allow_verified_admin_order_status_updates` was applied. A rolled-back live database-role test confirmed exactly one matching admin update, zero customer updates, and denial of order-content edits. The actual order stayed Pending. Anonymous status writes remain denied. This is a targeted status-save repair, not activation of the full PR16 privacy/stock migration.
+
+The unmerged tracking UI follow-up shows recorded fulfillment progress, checks status every 15 seconds while visible, refreshes on focus and provides manual lookup/refresh. It handles expired sessions, not-found references, transient failures and long references on mobile. No carrier locations or event timestamps are invented. `tests/browser-tracking.py` covers these states with synthetic HTTP responses; `order-tracking.test.mjs` verifies status progress mapping.

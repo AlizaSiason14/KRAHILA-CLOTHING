@@ -7,6 +7,7 @@ import { type Cart as Bag, type CartLine, cartKey, readCart, setCartVariant } fr
 type AddToCart = (product: Product, quantity?: number, size?: string, color?: string) => void
 import { CatalogProvider, useCatalog } from '@/lib/catalog-context'
 import { DemoPayment } from '@/components/DemoPayment'
+import { OrderTracking } from '@/components/OrderTracking'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 
 function StoreImage(props: Omit<ImageProps, 'width' | 'height'>) {
@@ -90,6 +91,9 @@ function Storefront() {
   const [wishlist, setWishlist] = useState<(string | number)[]>(() => readStored('krahila-wishlist', [1, 2, 3, 4]))
   const [orders, setOrders] = useState<CustomerOrder[]>([])
   const [ordersMessage, setOrdersMessage] = useState('')
+  const [ordersLoading, setOrdersLoading] = useState(false)
+  const [ordersCheckedAt, setOrdersCheckedAt] = useState('')
+  const [ordersRefresh, setOrdersRefresh] = useState(0)
   const [selectedId, setSelectedId] = useState(products[0].id)
   const selected = products.find(product => product.id === selectedId) || products[0]
   const [searchOpen, setSearchOpen] = useState(false)
@@ -149,22 +153,42 @@ function Storefront() {
   useEffect(() => {
     if (!['account', 'tracking', 'checkout'].includes(page)) return
     let cancelled = false
+    let pending = false
     async function loadOrders() {
+      if (pending) return
+      pending = true
+      setOrdersLoading(true)
       try {
         const response = await fetch('/api/orders', { cache: 'no-store' })
         const result = await response.json()
-        if (!response.ok) throw new Error(result.error || 'Unable to load orders.')
-        if (!cancelled) { setOrders(result.orders); setOrdersMessage('') }
-      } catch (error) {
-        if (!cancelled) {
-          setOrders([])
-          setOrdersMessage(error instanceof Error ? error.message : 'Unable to load orders.')
+        if (!response.ok) {
+          if (response.status === 401 && !cancelled) setOrders([])
+          throw new Error(result.error || 'Unable to load orders.')
         }
+        if (!cancelled) {
+          setOrders(result.orders)
+          setOrdersMessage('')
+          setOrdersCheckedAt(new Date().toLocaleTimeString())
+        }
+      } catch (error) {
+        if (!cancelled) setOrdersMessage(error instanceof Error ? error.message : 'Unable to load orders.')
+      } finally {
+        pending = false
+        if (!cancelled) setOrdersLoading(false)
       }
     }
+    const refreshWhenVisible = () => { if (!document.hidden) void loadOrders() }
     void loadOrders()
-    return () => { cancelled = true }
-  }, [page])
+    const timer = window.setInterval(refreshWhenVisible, 15000)
+    window.addEventListener('focus', refreshWhenVisible)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshWhenVisible)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+    }
+  }, [page, ordersRefresh])
 
   return (
     <div className="app-shell">
@@ -199,9 +223,9 @@ function Storefront() {
               />
             )}
             {page === 'cart' && <Cart cart={cart} setCart={setCart} navigate={navigate} moveToWishlist={(id) => setWishlist((current) => current.includes(id) ? current : [...current, id])} notify={notify} />}
-            {ordersMessage && ['account', 'tracking', 'checkout'].includes(page) && <p role="status" className="section">{ordersMessage} <Link href="/account">Open your account</Link></p>}
+            {ordersMessage && ['account', 'checkout'].includes(page) && <p role="status" className="section">{ordersMessage} <Link href="/account">Open your account</Link></p>}
             {page === 'checkout' && <Checkout cart={cart} setCart={setCart} navigate={navigate} notify={notify} placeOrder={(order) => setOrders((current) => [order, ...current.filter(item => item.id !== order.id)])} />}
-            {page === 'tracking' && <Tracking orders={orders} />}
+            {page === 'tracking' && <OrderTracking orders={orders} loading={ordersLoading} error={ordersMessage} checkedAt={ordersCheckedAt} onRefresh={() => setOrdersRefresh(current => current + 1)} />}
             {page === 'about' && <About navigate={navigate} />}
             {page === 'contact' && <Contact notify={notify} />}
             {page === 'account' && <Account orders={orders} wishlistCount={wishlist.length} navigate={navigate} notify={notify} />}
@@ -568,20 +592,6 @@ function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Bag; setCart:
   </section>
 }
 
-function Tracking({ orders }: { orders: CustomerOrder[] }) {
-  const [query, setQuery] = useState('')
-  const [searched, setSearched] = useState('')
-  const selected = searched ? orders.find(order => order.id.toLowerCase() === searched.toLowerCase()) : orders[0]
-  return <section className="tracking section">
-    <div className="tracking-copy"><h1>Track your order</h1>
-      <form onSubmit={event => { event.preventDefault(); setSearched(query.trim()) }}>
-        <input aria-label="Order number" value={query} onChange={event => setQuery(event.target.value)} placeholder="Order number" required />
-        <button className="button primary">Track order</button>
-      </form>
-    </div>
-    {selected ? <div className="tracking-card"><h2>{selected.id}</h2><p>Status {selected.status}</p><p>Placed {selected.placed}</p><p>Total {money(selected.total)}</p></div> : <p>{searched ? 'No matching order in your account.' : 'Sign in to view your saved orders.'}</p>}
-  </section>
-}
 
 function About({ navigate }: { navigate: (page: Page) => void }) {
   return <><section className="about-hero"><StoreImage src="/assets/d8e8b.png" alt="Inside the Krahila studio" /><div><span className="pill light">Our story</span><h1>Clothing with room<br />for who you are.</h1><p>Krahila began with a belief that getting dressed should feel expressive, uncomplicated, and entirely your own.</p></div></section><section className="story section"><div><span className="eyebrow">Designed in the Philippines</span><h2>We make the pieces that stay.</h2><p>We work from Talisay City, building collections around real wardrobes and everyday movement. Each piece balances proportion, function, and feeling—never noise.</p><button className="button primary" onClick={() => navigate('shop')}>Explore the collection</button></div><StoreImage src="/assets/f5742.png" alt="Krahila founder in the studio" /></section></>

@@ -21,6 +21,7 @@ do $$ declare p record; begin
   end loop;
 end $$;
 revoke all on public.orders,public.order_stock_movements from public,anon,authenticated;
+revoke update(status) on public.orders from public,anon,authenticated;
 grant select,insert on public.orders to authenticated;
 create policy sales_orders_read on public.orders for select to authenticated using (
   (select auth.uid()) is not null and

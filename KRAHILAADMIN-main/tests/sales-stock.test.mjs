@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
 
+const statusCompatibility = await readFile(new URL('../../supabase/admin-order-status.sql',import.meta.url),'utf8')
 const migration = await readFile(new URL('../../supabase/sales-stock.sql',import.meta.url),'utf8')
 const fixture = await readFile(new URL('./fixtures/sales-base.sql',import.meta.url),'utf8')
 const uid='00000000-0000-4000-8000-000000000001'
@@ -19,7 +20,7 @@ async function sale(db,id=request,items=[line],contact=details) {
 test('atomic sales preserve variants, owner isolation, exact stock, retries and one-time void restoration',async()=>{
  const db=new PGlite()
  try {
-  await db.exec(fixture); await db.exec(migration); await db.exec(migration)
+  await db.exec(fixture); await db.exec(statusCompatibility); await db.exec(migration); await db.exec(migration)
   await login(db)
   const order=await sale(db)
   assert.equal(order.items[0].sku,'S-G');assert.equal(order.items[0].size,'S');assert.equal(order.items[0].color,'Green');assert.equal(order.items[0].unitPrice,100)
