@@ -1,3 +1,4 @@
+import { salesCostBasis } from "../lib/cost-basis"
 import { FormEvent, useState } from "react"
 import { formatMoney, getImageUrl, getStockStatus, useStore } from "../store"
 import { InventoryItem, Product } from "../types"
@@ -85,11 +86,15 @@ export function InventoryCards({
                 0,
               ) / receivedQty
             : null
-          const sold = orders
+          const soldItems = orders
             .filter((order) => !order.sample && order.status !== "Voided")
             .flatMap((order) => order.items)
             .filter((item) => item.productId === id)
-            .reduce((sum, item) => sum + item.qty, 0)
+          const sold = soldItems.reduce((sum, item) => sum + item.qty, 0)
+          const calculatedCost = salesCostBasis(soldItems, product?.price)
+          const displayCost = cost ?? calculatedCost
+          const costLoading = historyLoading || (cost === null && ordersLoading)
+          const costError = historyError || (cost === null && ordersError)
           const open = editing?.id === id
           return (
             <Card key={id}>
@@ -173,17 +178,35 @@ export function InventoryCards({
               <div className="mt-5 grid grid-cols-3 gap-3 text-center">
                 <div>
                   <strong className="text-xs">
-                    {historyError
+                    {costError
                       ? "Unavailable"
-                      : cost === null
-                        ? historyLoading
-                          ? "Loading…"
-                          : "Not recorded"
-                        : formatMoney(cost, settings.currencySymbol)}
+                      : costLoading
+                        ? "Loading…"
+                        : displayCost === null
+                          ? "Not recorded"
+                          : formatMoney(displayCost, settings.currencySymbol)}
                   </strong>
                   <p className="mt-1 text-[10px] text-[#777]">
-                    Average received cost / unit
+                    {cost === null
+                      ? "Average unit cost"
+                      : "Average received cost / unit"}
                   </p>
+                  {!costError &&
+                    !costLoading &&
+                    cost === null &&
+                    displayCost !== null && (
+                      <details className="mt-1 text-[9px] text-[#777]">
+                        <summary className="cursor-pointer">Cost basis</summary>
+                        <p>
+                          60% of{" "}
+                          {soldItems.length
+                            ? "quantity-weighted historical selling price"
+                            : "current selling price"}
+                          . Calculated value; no supplier receipt or stock
+                          movement is created.
+                        </p>
+                      </details>
+                    )}
                   {!historyError && !historyLoading && receivedQty > 0 && (
                     <p
                       className="mt-1 text-[9px] text-[#777]"

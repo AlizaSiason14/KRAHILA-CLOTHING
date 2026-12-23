@@ -176,6 +176,13 @@ with sync_playwright() as playwright:
     sign_in(page)
     expect(page.get_by_role('heading', name='Overview Dashboard', exact=True)).to_be_visible()
     expect(page.get_by_text('₱336', exact=True)).to_be_visible()
+    nav(page, 'Inventory')
+    calculated_card = page.locator('.card').filter(has=page.get_by_role('heading', name='Test shirt', exact=True))
+    expect(calculated_card.get_by_text('₱60.00', exact=True)).to_be_visible()
+    expect(calculated_card.get_by_text('Average unit cost', exact=True)).to_be_visible()
+    calculated_card.get_by_text('Cost basis', exact=True).click()
+    expect(calculated_card.get_by_text('60% of quantity-weighted historical selling price. Calculated value; no supplier receipt or stock movement is created.', exact=True)).to_be_visible()
+
     nav(page, 'Reports')
     table = page.locator('table')
     expect(table).to_contain_text('ORD-A')
