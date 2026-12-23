@@ -88,6 +88,8 @@ function Storefront() {
   const [wishlist, setWishlist] = useState<(string | number)[]>(() => readStored('krahila-wishlist', [1, 2, 3, 4]))
   const [orders, setOrders] = useState<CustomerOrder[]>([])
   const [ordersMessage, setOrdersMessage] = useState('')
+  const [ordersLoading, setOrdersLoading] = useState(false)
+  const [ordersRefresh, setOrdersRefresh] = useState(0)
   const [selectedId, setSelectedId] = useState(products[0].id)
   const selected = products.find(product => product.id === selectedId) || products[0]
   const [searchOpen, setSearchOpen] = useState(false)
@@ -143,6 +145,8 @@ function Storefront() {
     if (!['account', 'tracking', 'checkout'].includes(page)) return
     let cancelled = false
     async function loadOrders() {
+      setOrdersLoading(true)
+      setOrdersMessage('')
       try {
         const response = await fetch('/api/orders', { cache: 'no-store' })
         const result = await response.json()
@@ -153,11 +157,13 @@ function Storefront() {
           setOrders([])
           setOrdersMessage(error instanceof Error ? error.message : 'Unable to load orders.')
         }
+      } finally {
+        if (!cancelled) setOrdersLoading(false)
       }
     }
     void loadOrders()
     return () => { cancelled = true }
-  }, [page])
+  }, [page, ordersRefresh])
 
   return (
     <div className="app-shell">
@@ -194,7 +200,10 @@ function Storefront() {
             {page === 'cart' && <Cart cart={cart} setCart={setCart} navigate={navigate} moveToWishlist={(id) => setWishlist((current) => current.includes(id) ? current : [...current, id])} notify={notify} />}
             {ordersMessage && ['account', 'tracking', 'checkout'].includes(page) && <p role="status" className="section">{ordersMessage} <Link href="/account">Open your account</Link></p>}
             {page === 'checkout' && <Checkout cart={cart} setCart={setCart} navigate={navigate} notify={notify} placeOrder={(order) => setOrders((current) => [order, ...current.filter(item => item.id !== order.id)])} />}
-            {page === 'tracking' && <Tracking orders={orders} />}
+            {page === 'tracking' && <Tracking orders={orders} loading={ordersLoading} error={ordersMessage} refresh={() => {
+              setOrdersLoading(true)
+              setOrdersRefresh(value => value + 1)
+            }} />}
             {page === 'about' && <About navigate={navigate} />}
             {page === 'contact' && <Contact notify={notify} />}
             {page === 'account' && <Account orders={orders} wishlistCount={wishlist.length} navigate={navigate} notify={notify} />}
@@ -556,18 +565,30 @@ function Checkout({ cart, setCart, navigate, placeOrder }: { cart: Record<string
   </section>
 }
 
-function Tracking({ orders }: { orders: CustomerOrder[] }) {
+function Tracking({ orders, loading, error, refresh }: {
+  orders: CustomerOrder[]
+  loading: boolean
+  error: string
+  refresh: () => void
+}) {
   const [query, setQuery] = useState('')
   const [searched, setSearched] = useState('')
   const selected = searched ? orders.find(order => order.id.toLowerCase() === searched.toLowerCase()) : orders[0]
   return <section className="tracking section">
     <div className="tracking-copy"><h1>Track your order</h1>
-      <form onSubmit={event => { event.preventDefault(); setSearched(query.trim()) }}>
+      <form onSubmit={event => {
+        event.preventDefault()
+        if (loading || !query.trim()) return
+        setSearched(query.trim())
+        refresh()
+      }}>
         <input aria-label="Order number" value={query} onChange={event => setQuery(event.target.value)} placeholder="Order number" required />
-        <button className="button primary">Track order</button>
+        <button className="button primary" disabled={loading}>{loading ? 'Checking…' : 'Track order'}</button>
       </form>
     </div>
-    {selected ? <div className="tracking-card"><h2>{selected.id}</h2><p>Status {selected.status}</p><p>Placed {selected.placed}</p><p>Total {money(selected.total)}</p></div> : <p>{searched ? 'No matching order in your account.' : 'Sign in to view your saved orders.'}</p>}
+    <div aria-live="polite" aria-busy={loading}>
+      {loading ? <p role="status">Fetching the latest order information…</p> : error ? <p>Order information could not be refreshed. Please retry or sign in to your account.</p> : selected ? <div className="tracking-card"><h2 className="break-words">{selected.id}</h2><p>Status {selected.status}</p><p>Placed {selected.placed}</p><p>Total {money(selected.total)}</p></div> : <p>{searched ? 'No matching order in your account.' : 'Sign in to view your saved orders.'}</p>}
+    </div>
   </section>
 }
 
