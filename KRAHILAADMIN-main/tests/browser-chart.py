@@ -31,6 +31,9 @@ PRODUCTS = [{'id': identifier, 'name': 'Chart fixture', 'category': category, 's
 ORDERS = [order('A', DAY, 'outer', 1240), order('B', DAY, 'denim', 680), order('C', DAY, 'archived', 245), order('D', YESTERDAY, 'outer', 50), order('E', YESTERDAY, 'tops', 320), order('F', TODAY-datetime.timedelta(days=3), 'outer', 100), order('G', TODAY-datetime.timedelta(days=3), 'denim', 100), order('SAMPLE-CHART', TODAY, 'outer', 9999), order('VOID-CHART', TODAY, 'outer', 8200, 'Voided')]
 
 
+ORDERS += [order('LEAP-DAY', datetime.date(2024, 2, 29), 'outer', 77), order('MARCH', datetime.date(2024, 3, 1), 'outer', 88)]
+
+
 def backend(route):
     request = route.request
     path = urlparse(request.url).path
@@ -53,9 +56,9 @@ def sign_in(page):
     expect(page.get_by_role('heading', name='Overview Dashboard', exact=True)).to_be_visible()
 
 
-def point(plot, index, value, maximum=1240):
+def point(plot, index, value, maximum=1240, days=30):
     bounds = plot.bounding_box()
-    return {'x': bounds['x']+(8+index*577/29)/600*bounds['width'], 'y': bounds['y']+(125-value/maximum*98)/135*bounds['height']}
+    return {'x': bounds['x']+(8+index*577/(days-1))/600*bounds['width'], 'y': bounds['y']+(125-value/maximum*98)/135*bounds['height']}
 
 
 def date_text(day):
@@ -148,6 +151,34 @@ with sync_playwright() as playwright:
         expect(popup).to_have_count(0)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert page.evaluate('document.body.style.overflow') != 'hidden'
+    year = page.get_by_label('Chart year', exact=True)
+    month = page.get_by_label('Chart month', exact=True)
+    expect(month).to_be_disabled()
+    year.select_option('2024')
+    expect(month).to_be_enabled()
+    month.select_option('02')
+    expect(page.get_by_text('Daily Item Value (February 2024, UTC)', exact=True)).to_be_visible()
+    expect(page.get_by_text('2024-02-01', exact=True)).to_be_visible()
+    expect(page.get_by_text('2024-02-29', exact=True)).to_be_visible()
+    assert len(plot.locator('svg polyline').first.get_attribute('points').split()) == 29
+    page.mouse.click(**point(plot, 28, 77, maximum=77, days=29))
+    expect_bubbles(page, datetime.date(2024, 2, 29), {'Outerwear': '₱77.00'})
+    page.keyboard.press('Escape')
+    month.select_option('03')
+    expect(popup).to_have_count(0)
+    assert len(plot.locator('svg polyline').first.get_attribute('points').split()) == 31
+    page.mouse.click(**point(plot, 0, 88, maximum=88, days=31))
+    expect_bubbles(page, datetime.date(2024, 3, 1), {'Outerwear': '₱88.00'})
+    page.keyboard.press('Escape')
+    month.select_option('04')
+    expect(page.get_by_text('No item sales in this period.', exact=True)).to_be_visible()
+    month.select_option('')
+    expect(page.get_by_text('2024-01-01', exact=True)).to_be_visible()
+    expect(page.get_by_text('2024-12-31', exact=True)).to_be_visible()
+    assert len(plot.locator('svg polyline').first.get_attribute('points').split()) == 366
+    year.select_option('')
+    expect(month).to_be_disabled()
+    assert len(plot.locator('svg polyline').first.get_attribute('points').split()) == 30
     touch = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     touch.on('pageerror', lambda error: errors.append(str(error)))
     sign_in(touch)

@@ -6,7 +6,12 @@ import {
   AdminSecurity,
 } from "./AdminSecurity"
 import { Reports } from "./Reports"
-import { dailyCategoryTrend, filterReportOrders } from "../lib/analytics"
+import {
+  chartPeriod,
+  dailyCategoryTrend,
+  filterReportOrders,
+  orderDay,
+} from "../lib/analytics"
 import { downloadOrderDocuments } from "../lib/order-documents"
 import { DetailDrawer } from "./DetailDrawer"
 import { AdminProfile } from "./AdminProfile"
@@ -668,14 +673,30 @@ function Dashboard({
     0,
   )
   const today = new Date().toISOString().slice(0, 10)
-  const firstDay = new Date(`${today}T00:00:00Z`)
-  firstDay.setUTCDate(firstDay.getUTCDate() - 29)
-  const recentOrders = filterReportOrders(activeOrders, {
-    from: firstDay.toISOString().slice(0, 10),
-    through: today,
-  })
+  const [chartYear, setChartYear] = useState("")
+  const [chartMonth, setChartMonth] = useState("")
+  const period = chartPeriod(today, chartYear, chartMonth)
+  const years = [
+    ...new Set([
+      today.slice(0, 4),
+      ...operationalOrders.map((order) =>
+        orderDay(order.createdAt)!.slice(0, 4),
+      ),
+    ]),
+  ]
+    .sort()
+    .reverse()
+  const recentOrders = filterReportOrders(activeOrders, period)
   const avgDailyRevenue =
-    recentOrders.reduce((sum, order) => sum + order.total, 0) / 30
+    recentOrders.reduce(
+      (sum, order) =>
+        sum +
+        order.items.reduce(
+          (value, item) => value + item.qty * item.unitPrice,
+          0,
+        ),
+      0,
+    ) / period.days
   const lowStockCount = inventory.filter((i) => i.qty <= i.reorderLevel).length
 
   const categoryMap = new Map(products.map((p) => [p.id, p.category]))
@@ -715,7 +736,28 @@ function Dashboard({
         ["#7c3f65", "#007c91", "#a84632", "#526334"][index],
     }))
 
-  const buckets = dailyCategoryTrend(recentOrders, products, today)
+  const buckets = dailyCategoryTrend(
+    recentOrders,
+    products,
+    period.through,
+    period.days,
+  )
+  const chartTotals: Record<string, number> = Object.fromEntries(
+    categoryStats.map((category) => [category.name, 0]),
+  )
+  for (const bucket of buckets)
+    for (const [name, value] of Object.entries(bucket.values))
+      chartTotals[name] = (chartTotals[name] || 0) + value
+  const chartCategories = Object.entries(chartTotals)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([name], index) => ({
+      name,
+      color:
+        categoryStats.find((category) => category.name === name)?.color ||
+        categoryColors[name] ||
+        ["#7c3f65", "#007c91", "#a84632", "#526334"][index],
+    }))
   const donutRadius = 26
   const donutCircumference = 2 * Math.PI * donutRadius
   let donutOffset = 0
@@ -778,8 +820,10 @@ function Dashboard({
       <div className="grid gap-3 xl:grid-cols-[1.65fr_1fr]">
         <Card className="min-h-[214px] flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between">
-              <b className="text-[13px]">Daily Item Value (30 Days, UTC)</b>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <b className="text-[13px]">
+                Daily Item Value ({period.label}, UTC)
+              </b>
               <span className="text-[11px] text-[#666]">
                 AVG{" "}
                 {formatMoney(avgDailyRevenue, settings.currencySymbol).replace(
@@ -790,9 +834,59 @@ function Dashboard({
               </span>
             </div>
           </div>
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <label className="text-[11px] text-[#555]">
+              Year
+              <select
+                aria-label="Chart year"
+                className="input mt-1 min-w-[140px]"
+                value={chartYear}
+                onChange={(event) => {
+                  setChartYear(event.target.value)
+                  setChartMonth("")
+                }}
+              >
+                <option value="">Last 30 days</option>
+                {years.map((year) => (
+                  <option key={year} value={year}>
+                    {year}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-[11px] text-[#555]">
+              Month
+              <select
+                aria-label="Chart month"
+                className="input mt-1 min-w-[140px] disabled:opacity-50"
+                disabled={!chartYear}
+                value={chartMonth}
+                onChange={(event) => setChartMonth(event.target.value)}
+              >
+                <option value="">All months</option>
+                {Array.from({ length: 12 }, (_, index) => (
+                  <option
+                    key={index}
+                    value={String(index + 1).padStart(2, "0")}
+                  >
+                    {new Intl.DateTimeFormat("en", {
+                      month: "long",
+                      timeZone: "UTC",
+                    }).format(new Date(Date.UTC(2000, index, 1)))}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {!recentOrders.length && (
+            <p className="mt-2 text-[11px] text-[#777]">
+              No item sales in this period.
+            </p>
+          )}
           <DailyItemValueChart
+            key={`${chartYear}-${chartMonth}`}
             days={buckets}
-            categories={categoryStats}
+            categories={chartCategories}
             currencySymbol={settings.currencySymbol}
           />
         </Card>
